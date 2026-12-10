@@ -14,6 +14,8 @@ import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
+import android.os.UserHandle;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
@@ -254,10 +256,34 @@ public final class WeChatAntiRecall extends XposedModule {
             return true;
         }));
 
-        Intent intent = new Intent().setComponent(new ComponentName(
+        ComponentName component = new ComponentName(
                 "com.gzg200101.wechatplus",
-                "com.gzg200101.wechatplus.CompanionBridgeService"));
+                "com.gzg200101.wechatplus.CompanionBridgeService");
+        Intent intent = new Intent().setComponent(component);
         try {
+            info("companion bridge preflight: callerPackage=" + context.getPackageName()
+                    + " uid=" + Process.myUid() + " userId=" + UserHandle.myUserId()
+                    + " target=" + component.flattenToShortString());
+            try {
+                android.content.pm.ServiceInfo serviceInfo =
+                        context.getPackageManager().getServiceInfo(component, 0);
+                info("companion bridge serviceInfo: package=" + serviceInfo.packageName
+                        + " enabled=" + serviceInfo.enabled
+                        + " exported=" + serviceInfo.exported
+                        + " permission=" + serviceInfo.permission);
+            } catch (Throwable lookupError) {
+                failure("companion bridge getServiceInfo failed", lookupError);
+            }
+            try {
+                android.content.pm.ResolveInfo resolved =
+                        context.getPackageManager().resolveService(intent, 0);
+                info("companion bridge resolveService="
+                        + (resolved == null ? "null" :
+                        resolved.serviceInfo == null ? "serviceInfo-null" :
+                        resolved.serviceInfo.packageName + "/" + resolved.serviceInfo.name));
+            } catch (Throwable resolveError) {
+                failure("companion bridge resolveService failed", resolveError);
+            }
             boolean bound = context.bindService(intent, new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName name, IBinder binder) {
                     companionMessenger = new Messenger(binder);
