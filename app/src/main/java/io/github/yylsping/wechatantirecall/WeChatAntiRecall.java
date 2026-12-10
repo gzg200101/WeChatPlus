@@ -409,9 +409,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                                     : describeStoredValue(values.get("memberlist"));
                                             String roomdataMeta = values == null ? "absent"
                                                     : describeStoredValue(values.get("roomdata"));
+                                            String memberlistShape = values == null ? "absent"
+                                                    : describeMemberlistShape(values.get("memberlist"));
                                             info("group monitor database event: operation=" + operation
                                                     + " columns=" + columns + " rows=" + changed
                                                     + " memberlist=" + memberlistMeta
+                                                    + " memberlistShape=" + memberlistShape
                                                     + " roomdata=" + roomdataMeta
                                                     + " class=" + className);
                                         }
@@ -433,6 +436,42 @@ public final class WeChatAntiRecall extends XposedModule {
         }
         info("group monitor passive database hooks installed=" + installed
                 + " (schema discovery only; no group messages are modified)");
+    }
+
+    /**
+     * Describe memberlist encoding without logging member identifiers or values.
+     */
+    private static String describeMemberlistShape(Object value) {
+        if (!(value instanceof String)) return "not-string";
+        String raw = ((String) value).trim();
+        if (raw.isEmpty()) return "empty";
+        try {
+            if (raw.startsWith("[")) {
+                org.json.JSONArray array = new org.json.JSONArray(raw);
+                return "json-array(size=" + array.length() + ")";
+            }
+            if (raw.startsWith("{")) {
+                org.json.JSONObject object = new org.json.JSONObject(raw);
+                java.util.Iterator<String> keys = object.keys();
+                java.util.ArrayList<String> names = new java.util.ArrayList<>();
+                while (keys.hasNext()) names.add(keys.next());
+                Collections.sort(names);
+                return "json-object(keys=" + names + ")";
+            }
+        } catch (Throwable ignored) {
+            // Fall through to delimiter-only classification.
+        }
+        int commas = 0, semicolons = 0, pipes = 0, spaces = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch == ',') commas++;
+            else if (ch == ';') semicolons++;
+            else if (ch == '|') pipes++;
+            else if (Character.isWhitespace(ch)) spaces++;
+        }
+        return "plain(length=" + raw.length() + ",commas=" + commas
+                + ",semicolons=" + semicolons + ",pipes=" + pipes
+                + ",spaces=" + spaces + ")";
     }
 
     /**
