@@ -467,51 +467,50 @@ public final class WeChatAntiRecall extends XposedModule {
      */
     private void hookChatTimestamp(ClassLoader loader) {
         Context context = hostContext;
-        if (context == null || !companionBindStarted.compareAndSet(false, true)) return;
+        if (context == null) {
+            failure("exact time settings unavailable: WeChat context is null", null);
+            return;
+        }
+
+        // Timestamp settings are read through the exported, caller-checked provider.
+        // A failed Messenger service bind must never prevent timestamp hooks.
+        try {
+            Bundle settings = context.getContentResolver().call(
+                    android.net.Uri.parse("content://com.gzg200101.wechatplus.records"),
+                    "get_time_settings", null, null);
+            if (settings == null) {
+                throw new IllegalStateException("settings provider returned null");
+            }
+            boolean enabled = settings.getBoolean("exact_time", false);
+            boolean seconds = settings.getBoolean("time_seconds", true);
+            moduleEnabled = settings.getBoolean("module_enabled", true);
+            info("exact time settings read from provider: module_enabled=" + moduleEnabled
+                    + " exact_time=" + enabled + " time_seconds=" + seconds);
+            installChatTimestampHooks(loader, enabled && moduleEnabled, seconds);
+        } catch (Throwable error) {
+            failure("exact time settings provider failed; timestamp hooks not enabled", error);
+        }
+
+        // Keep Messenger only for the optional recall log queue.
+        if (!companionBindStarted.compareAndSet(false, true)) return;
         try {
             Intent intent = new Intent();
             intent.setComponent(new ComponentName(
                     "com.gzg200101.wechatplus",
                     "com.gzg200101.wechatplus.CompanionBridgeService"));
-            info("companion bridge bind request: callerPackage=" + context.getPackageName()
-                    + " uid=" + Process.myUid() + " component=" + intent.getComponent());
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    Messenger service = new Messenger(binder);
-                    companionMessenger = service;
-                    info("companion bridge connected: " + name);
-                    Messenger reply = new Messenger(new Handler(Looper.getMainLooper()) {
-                        @Override public void handleMessage(Message message) {
-                            if (message.what != MSG_TIME_SETTINGS) return;
-                            Bundle settings = message.getData();
-                            boolean enabled = settings.getBoolean("exact_time", false);
-                            boolean seconds = settings.getBoolean("time_seconds", true);
-                            moduleEnabled = settings.getBoolean("module_enabled", true);
-                            textRecallEnabled = settings.getBoolean("text_recall", true);
-                            imageRecallEnabled = settings.getBoolean("image_recall", true);
-                            momentsRecallEnabled = settings.getBoolean("moments_recall", true);
-                            momentsAdsEnabled = settings.getBoolean("moments_ads", false);
-                            info("companion bridge settings received: module_enabled=" + moduleEnabled
-                                    + " text_recall=" + textRecallEnabled
-                                    + " image_recall=" + imageRecallEnabled
-                                    + " moments_recall=" + momentsRecallEnabled
-                                    + " moments_ads=" + momentsAdsEnabled
-                                    + " exact_time=" + enabled + " time_seconds=" + seconds);
-                            installChatTimestampHooks(loader, enabled && moduleEnabled, seconds);
-                        }
-                    });
+                    companionMessenger = new Messenger(binder);
+                    info("companion bridge connected for recall records: " + name);
                     try {
-                        Message request = Message.obtain(null, MSG_GET_TIME_SETTINGS);
-                        request.replyTo = reply;
-                        service.send(request);
                         Bundle pending;
                         while ((pending = pendingRecallRecords.poll()) != null) {
                             Message record = Message.obtain(null, MSG_APPEND_RECALL);
                             record.setData(pending);
-                            service.send(record);
+                            companionMessenger.send(record);
                         }
                     } catch (Throwable error) {
-                        failure("companion bridge request failed", error);
+                        failure("companion bridge recall queue flush failed", error);
                     }
                 }
 
@@ -522,20 +521,22 @@ public final class WeChatAntiRecall extends XposedModule {
 
                 @Override public void onBindingDied(ComponentName name) {
                     companionMessenger = null;
+                    companionBindStarted.set(false);
                     failure("companion bridge binding died: " + name, null);
                 }
 
                 @Override public void onNullBinding(ComponentName name) {
                     companionMessenger = null;
+                    companionBindStarted.set(false);
                     failure("companion bridge returned null binding: " + name, null);
                 }
             };
             boolean bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE);
-            info("companion bridge bindService returned " + bound);
+            info("companion bridge recall-only bindService returned " + bound);
             if (!bound) companionBindStarted.set(false);
         } catch (Throwable error) {
             companionBindStarted.set(false);
-            failure("companion bridge bind failed", error);
+            failure("companion bridge recall-only bind failed", error);
         }
     }
 
