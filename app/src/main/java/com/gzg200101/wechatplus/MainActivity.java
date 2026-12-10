@@ -170,6 +170,33 @@ public class MainActivity extends Activity {
             copyToClipboard("WeChatPlus 文本", value);
         });
 
+        addButton("整理文本（清理空格和多余空行）", () -> {
+            String value = input.getText().toString();
+            if (value.trim().isEmpty()) {
+                Toast.makeText(this, "请先输入或粘贴文字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] lines = value.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+            StringBuilder cleaned = new StringBuilder();
+            boolean previousBlank = true;
+            for (String line : lines) {
+                String trimmed = line.trim();
+                boolean blank = trimmed.isEmpty();
+                if (blank) {
+                    if (!previousBlank && cleaned.length() > 0) cleaned.append('\n');
+                } else {
+                    if (cleaned.length() > 0 && cleaned.charAt(cleaned.length() - 1) != '\n') {
+                        cleaned.append('\n');
+                    }
+                    cleaned.append(trimmed);
+                }
+                previousBlank = blank;
+            }
+            input.setText(cleaned.toString().trim());
+            input.setSelection(input.length());
+            Toast.makeText(this, "文本整理完成", Toast.LENGTH_SHORT).show();
+        });
+
         TextView resultTitle = text("提取的网址", 17);
         resultTitle.setTypeface(null, 1);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
