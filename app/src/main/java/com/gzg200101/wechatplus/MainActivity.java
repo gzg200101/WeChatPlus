@@ -254,11 +254,11 @@ public class MainActivity extends Activity {
                 logs.setText(all);
                 return;
             }
-            String[] records = all.split("(?=\\\\[\\\\d{4}-\\\\d{2}-\\\\d{2} \\\\d{2}:\\\\d{2}:\\\\d{2}\\\\] )");
+            String[] records = all.split("(?=\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\] )");
             StringBuilder filtered = new StringBuilder();
             for (String record : records) {
                 if (record.toLowerCase(java.util.Locale.ROOT).contains(keyword)) {
-                    if (filtered.length() > 0) filtered.append("\\n\\n");
+                    if (filtered.length() > 0) filtered.append("\n\n");
                     filtered.append(record.trim());
                 }
             }
