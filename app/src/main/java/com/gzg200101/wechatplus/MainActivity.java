@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("已接入微信 8.0.80（3202）防撤回核心 Hook。当前仅核心防撤回逻辑已接入；下方其他功能开关尚未全部连接到微信消息处理，请勿视为已生效。");
+        note.setText("已接入微信 8.0.80（3202）文字/图片防撤回，并新增本地撤回记录。精确时间和其他增强功能仍在开发中。");
         note.setTextSize(14);
         root.addView(note);
 
@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
         sw.setText(label);
         sw.setTextSize(17);
         sw.setPadding(0, 22, 0, 22);
-        sw.setChecked(prefs.getBoolean(key, key.equals("module_enabled") || key.equals("local_record")));
+        sw.setChecked(prefs.getBoolean(key, key.equals("module_enabled") || key.equals("local_record") || key.equals("recall_log")));
         sw.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean(key, checked).apply());
         root.addView(sw);
     }
