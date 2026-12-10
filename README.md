@@ -1,24 +1,27 @@
 # WeChatPlus
 
-WeChatPlus 是一个面向 Android / LSPosed 的微信增强模块项目。
+WeChatPlus is an Android LSPosed module project.
 
-## 当前版本
+## Current development target
 
-- 版本：0.1.0
-- Android：minSdk 23，compileSdk 35
-- 注入框架：Xposed API 82（可由 LSPosed 加载）
-- 目标包名：`com.tencent.mm`
+- WeChat 8.0.80 (versionCode 3202)
+- Modern libxposed API 102
+- Android module minimum SDK 27; target SDK 35
 
-## 当前实现范围
+## Implemented in this development build
 
-当前提交是**最小可编译骨架**：包含模块入口、微信进程加载日志和一个简单的模块信息页面。尚未实现防撤回、消息时间显示等功能，也没有经过真机验证。
+- WeChat 8.0.80 (3202) anti-recall hook based on the MIT-licensed `yylsping/wechat-anti-recall` implementation.
+- The hook preserves the original message locally when another participant recalls it and adds a native-style recall notice with a clickable locator.
+- Self-recall handling is left to WeChat's native behavior.
 
-## 自动编译
+## Not yet implemented
 
-推送到 `main` 分支后，GitHub Actions 会自动构建 Debug APK。也可以在仓库的 Actions 页面手动运行 Android Build 工作流。
+Exact message timestamps, persistent recall history integration, image-specific handling, and fully functional independent settings are still under development. The current settings screen contains placeholders for some of these items; do not treat those switches as working features yet.
 
-构建完成后，在对应工作流运行记录的 Artifacts 中下载 `WeChatPlus-debug`。
+## Build
 
-## 风险说明
+GitHub Actions builds the debug APK with `gradle assembleDebug` and uploads the `WeChatPlus-debug` artifact.
 
-第三方模块无法保证微信账号不会受到限制。请遵守微信规则，并先使用非重要账号测试。
+## Third-party notices
+
+The anti-recall implementation is derived from `yylsping/wechat-anti-recall`, distributed under the MIT License. The corresponding license text is included at `THIRD_PARTY_LICENSES/wechat-anti-recall-MIT.txt`.
