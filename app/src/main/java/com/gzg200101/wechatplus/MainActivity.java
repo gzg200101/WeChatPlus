@@ -33,13 +33,14 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("已接入微信 8.0.80（3202）文字/图片防撤回，并新增本地撤回记录。精确时间和其他增强功能仍在开发中。");
+        note.setText("已接入微信 8.0.80（3202）文字/图片防撤回及本地撤回记录。消息精确时间为独立实验功能，开启后需重启微信。");
         note.setTextSize(14);
         root.addView(note);
 
         addSwitch("文字消息防撤回", "text_recall");
         addSwitch("图片消息防撤回", "image_recall");
-        addSwitch("显示消息精确时间", "exact_time");
+        addSwitch("显示消息精确时间（聊天头像旁）", "exact_time");
+        addSwitch("时间显示到秒", "time_seconds");
         addSwitch("记录撤回消息", "recall_log");
         addSwitch("保存本地记录", "local_record");
         addSwitch("启用增强模块", "module_enabled");
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
         sw.setText(label);
         sw.setTextSize(17);
         sw.setPadding(0, 22, 0, 22);
-        sw.setChecked(prefs.getBoolean(key, key.equals("module_enabled") || key.equals("local_record") || key.equals("recall_log")));
+        sw.setChecked(prefs.getBoolean(key, key.equals("module_enabled") || key.equals("local_record") || key.equals("recall_log") || key.equals("time_seconds")));
         sw.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean(key, checked).apply());
         root.addView(sw);
     }
