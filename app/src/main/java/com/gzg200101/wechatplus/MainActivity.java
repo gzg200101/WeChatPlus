@@ -252,6 +252,35 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已删除 " + removed + " 行重复内容，可撤销", Toast.LENGTH_SHORT).show();
         });
 
+        addButton("删除所有空白行", () -> {
+            String value = input.getText().toString();
+            if (value.trim().isEmpty()) {
+                Toast.makeText(this, "请先输入或粘贴文字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] lines = value.replace("\\r\\n", "\\n").replace('\\r', '\\n').split("\\n", -1);
+            StringBuilder filtered = new StringBuilder();
+            int removed = 0;
+            boolean first = true;
+            for (String line : lines) {
+                if (line.trim().isEmpty()) {
+                    removed++;
+                    continue;
+                }
+                if (!first) filtered.append('\\n');
+                filtered.append(line);
+                first = false;
+            }
+            if (removed == 0) {
+                Toast.makeText(this, "没有发现空白行", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            previousText[0] = value;
+            input.setText(filtered.toString());
+            input.setSelection(input.length());
+            Toast.makeText(this, "已删除 " + removed + " 行空白行，可撤销", Toast.LENGTH_SHORT).show();
+        });
+
         addButton("撤销上次整理", () -> {
             if (previousText[0] == null) {
                 Toast.makeText(this, "暂无可撤销的整理操作", Toast.LENGTH_SHORT).show();
