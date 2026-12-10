@@ -170,6 +170,7 @@ public class MainActivity extends Activity {
             copyToClipboard("WeChatPlus 文本", value);
         });
 
+        final String[] previousText = {null};
         addButton("整理文本（清理空格和多余空行）", () -> {
             String value = input.getText().toString();
             if (value.trim().isEmpty()) {
@@ -192,9 +193,21 @@ public class MainActivity extends Activity {
                 }
                 previousBlank = blank;
             }
+            previousText[0] = value;
             input.setText(cleaned.toString().trim());
             input.setSelection(input.length());
-            Toast.makeText(this, "文本整理完成", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "文本整理完成，可撤销", Toast.LENGTH_SHORT).show();
+        });
+
+        addButton("撤销上次整理", () -> {
+            if (previousText[0] == null) {
+                Toast.makeText(this, "暂无可撤销的整理操作", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            input.setText(previousText[0]);
+            input.setSelection(input.length());
+            previousText[0] = null;
+            Toast.makeText(this, "已恢复整理前的文本", Toast.LENGTH_SHORT).show();
         });
 
         TextView resultTitle = text("提取的网址", 17);
