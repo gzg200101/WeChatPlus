@@ -15,7 +15,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
-import android.os.UserHandle;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
@@ -262,7 +261,7 @@ public final class WeChatAntiRecall extends XposedModule {
         Intent intent = new Intent().setComponent(component);
         try {
             info("companion bridge preflight: callerPackage=" + context.getPackageName()
-                    + " uid=" + Process.myUid() + " userId=" + UserHandle.myUserId()
+                    + " uid=" + Process.myUid() + " userId=" + (Process.myUid() / 100000)
                     + " target=" + component.flattenToShortString());
             try {
                 android.content.pm.ServiceInfo serviceInfo =
