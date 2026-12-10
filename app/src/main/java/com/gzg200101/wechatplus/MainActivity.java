@@ -171,6 +171,7 @@ public class MainActivity extends Activity {
         });
 
         final String[] previousText = {null};
+        final ArrayList<String> extracted = new ArrayList<>();
         addButton("整理文本（清理空格和多余空行）", () -> {
             String value = input.getText().toString();
             if (value.trim().isEmpty()) {
@@ -210,6 +211,18 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已恢复整理前的文本", Toast.LENGTH_SHORT).show();
         });
 
+        addButton("清空文本", () -> new AlertDialog.Builder(this)
+                .setTitle("清空文本")
+                .setMessage("确定清空当前输入、撤销缓存和已提取的网址吗？")
+                .setNegativeButton("取消", (dialog, which) -> dialog.dismiss())
+                .setPositiveButton("清空", (dialog, which) -> {
+                    input.setText("");
+                    previousText[0] = null;
+                    extracted.clear();
+                    Toast.makeText(this, "文本已清空", Toast.LENGTH_SHORT).show();
+                })
+                .show());
+
         TextView resultTitle = text("提取的网址", 17);
         resultTitle.setTypeface(null, 1);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
@@ -222,7 +235,6 @@ public class MainActivity extends Activity {
         result.setPadding(0, dp(8), 0, dp(8));
         page.addView(result);
 
-        final ArrayList<String> extracted = new ArrayList<>();
         addButton("提取网址", () -> {
             extracted.clear();
             Matcher matcher = Pattern.compile("(?i)(https?://|www\\.)[^\\s<>\\\"']+").matcher(
