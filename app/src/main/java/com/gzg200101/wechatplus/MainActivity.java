@@ -1,9 +1,11 @@
 package com.gzg200101.wechatplus;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.View;
@@ -123,10 +125,7 @@ public class MainActivity extends Activity {
         addSwitch("记录撤回消息", "recall_log");
         addSwitch("保存本地记录", "local_record");
         addButton("查看本地记录", this::showLogs);
-        addButton("清空本地记录", () -> {
-            getSharedPreferences("wechatplus_logs", MODE_PRIVATE).edit().clear().apply();
-            Toast.makeText(this, "本地记录已清空", Toast.LENGTH_SHORT).show();
-        });
+        addButton("清空本地记录", this::confirmClearLogs);
 
         addSection("快捷工具", "第一版先支持粘贴文本后复制或提取网址；微信聊天内长按快捷菜单会在后续版本单独接入。");
         addButton("打开文本快捷工具", this::showTextTools);
@@ -229,11 +228,86 @@ public class MainActivity extends Activity {
     }
 
     private void showLogs() {
-        beginPage("WeChatPlus 本地记录", "仅显示本机保存的撤回记录。");
-        TextView logs = text(getSharedPreferences("wechatplus_logs", MODE_PRIVATE)
-                .getString("entries", "暂无记录"), 14);
+        beginPage("WeChatPlus 本地记录", "记录仅保存在本机。支持关键词筛选、复制和分享导出。");
+
+        EditText query = new EditText(this);
+        query.setSingleLine(true);
+        query.setTextSize(15);
+        query.setHint("搜索会话、消息内容或消息类型…");
+        page.addView(query, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+
+        TextView logs = text("", 14);
         logs.setTextIsSelectable(true);
+        logs.setPadding(0, dp(12), 0, dp(12));
         page.addView(logs);
+
+        Runnable refresh = () -> {
+            String all = getSharedPreferences("wechatplus_logs", MODE_PRIVATE)
+                    .getString("entries", "");
+            String keyword = query.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if (all.isEmpty()) {
+                logs.setText("暂无记录");
+                return;
+            }
+            if (keyword.isEmpty()) {
+                logs.setText(all);
+                return;
+            }
+            String[] records = all.split("(?=\\\\[\\\\d{4}-\\\\d{2}-\\\\d{2} \\\\d{2}:\\\\d{2}:\\\\d{2}\\\\] )");
+            StringBuilder filtered = new StringBuilder();
+            for (String record : records) {
+                if (record.toLowerCase(java.util.Locale.ROOT).contains(keyword)) {
+                    if (filtered.length() > 0) filtered.append("\\n\\n");
+                    filtered.append(record.trim());
+                }
+            }
+            logs.setText(filtered.length() == 0 ? "没有找到匹配的记录" : filtered.toString());
+        };
+
+        addButton("搜索记录", refresh);
+        addButton("显示全部", () -> {
+            query.setText("");
+            refresh.run();
+        });
+        addButton("复制当前显示内容", () -> {
+            String value = logs.getText().toString();
+            if (value.trim().isEmpty() || "暂无记录".equals(value)
+                    || "没有找到匹配的记录".equals(value)) {
+                Toast.makeText(this, "没有可复制的记录", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            copyToClipboard("WeChatPlus 本地记录", value);
+        });
+        addButton("分享 / 导出全部记录", () -> {
+            String all = getSharedPreferences("wechatplus_logs", MODE_PRIVATE)
+                    .getString("entries", "");
+            if (all.trim().isEmpty()) {
+                Toast.makeText(this, "暂无可导出的记录", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, "WeChatPlus 本地撤回记录");
+            share.putExtra(Intent.EXTRA_TEXT, all);
+            startActivity(Intent.createChooser(share, "导出本地记录"));
+        });
+        addButton("清空全部记录", this::confirmClearLogs);
         addButton("返回设置", this::showSettings);
+        refresh.run();
+    }
+
+    private void confirmClearLogs() {
+        new AlertDialog.Builder(this)
+                .setTitle("清空本地记录")
+                .setMessage("确定删除本机保存的全部撤回记录吗？此操作无法恢复。")
+                .setNegativeButton("取消", (dialog, which) -> dialog.dismiss())
+                .setPositiveButton("清空", (dialog, which) -> {
+                    getSharedPreferences("wechatplus_logs", MODE_PRIVATE)
+                            .edit().clear().apply();
+                    Toast.makeText(this, "本地记录已清空", Toast.LENGTH_SHORT).show();
+                    showLogs();
+                })
+                .show();
     }
 }
