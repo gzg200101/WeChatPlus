@@ -224,6 +224,34 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "文本整理完成，可撤销", Toast.LENGTH_SHORT).show();
         });
 
+        addButton("删除重复行（保留首次出现）", () -> {
+            String value = input.getText().toString();
+            if (value.trim().isEmpty()) {
+                Toast.makeText(this, "请先输入或粘贴文字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String[] lines = value.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+            java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+            StringBuilder unique = new StringBuilder();
+            int removed = 0;
+            for (String line : lines) {
+                if (seen.add(line)) {
+                    if (unique.length() > 0) unique.append('\n');
+                    unique.append(line);
+                } else {
+                    removed++;
+                }
+            }
+            if (removed == 0) {
+                Toast.makeText(this, "没有发现重复行", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            previousText[0] = value;
+            input.setText(unique.toString());
+            input.setSelection(input.length());
+            Toast.makeText(this, "已删除 " + removed + " 行重复内容，可撤销", Toast.LENGTH_SHORT).show();
+        });
+
         addButton("撤销上次整理", () -> {
             if (previousText[0] == null) {
                 Toast.makeText(this, "暂无可撤销的整理操作", Toast.LENGTH_SHORT).show();
