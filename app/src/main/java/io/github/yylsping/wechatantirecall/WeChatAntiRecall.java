@@ -217,11 +217,137 @@ public final class WeChatAntiRecall extends XposedModule {
             hookNativeLocatorSpan(cache);
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
+            hookChatTimestamp(loader);
             this.info("hooks installed at Application.attach for WeChat "
                     + spec.versionName + " (" + spec.versionCode
                     + "): recall path + native locator");
         } catch (Throwable error) {
             failure("business hook installation failed", error);
+        }
+    }
+
+    /**
+     * Optional per-message timestamp display for the exact 8.0.80 chat row mapping.
+     * Settings are read from the companion app provider at WeChat startup.
+     */
+    private void hookChatTimestamp(ClassLoader loader) {
+        try {
+            Context context = hostContext;
+            if (context == null) return;
+            Bundle settings = context.getContentResolver().call(
+                    Uri.parse("content://com.gzg200101.wechatplus.records"),
+                    "get_time_settings", null, null);
+            boolean enabled = settings != null && settings.getBoolean("exact_time", false);
+            boolean seconds = settings == null || settings.getBoolean("time_seconds", true);
+            ChatTimestamp.configure(enabled, seconds);
+            if (!enabled) {
+                info("exact message time disabled by user");
+                return;
+            }
+
+            Class<?> rowClass = Class.forName(
+                    "com.tencent.mm.ui.chatting.viewitems.kh", false, loader);
+            if (!View.class.isAssignableFrom(rowClass)) {
+                info("exact message time skipped: chat row is not a View");
+                return;
+            }
+            Class<?> adapterClass = Class.forName(
+                    "com.tencent.mm.ui.chatting.adapter.k", false, loader);
+            int binds = 0;
+
+            // RecyclerView adapter path used by the Play 8.0.80 build.
+            for (Method candidate : adapterClass.getDeclaredMethods()) {
+                if (!candidate.getName().equals("D0")
+                        || Modifier.isStatic(candidate.getModifiers())
+                        || Modifier.isAbstract(candidate.getModifiers())
+                        || candidate.isSynthetic()) continue;
+                final int argumentCount = candidate.getParameterCount();
+                try {
+                    candidate.setAccessible(true);
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.exact-time.recycler-bind")
+                            .intercept(chain -> {
+                                boolean main = Looper.myLooper() == Looper.getMainLooper();
+                                View row = null;
+                                if (main) {
+                                    for (int i = 0; i < argumentCount && row == null; i++) {
+                                        row = ChatTimestamp.rowFromArg(chain.getArg(i));
+                                    }
+                                    if (row != null) ChatTimestamp.restore(row);
+                                }
+                                Object result = chain.proceed();
+                                if (main) {
+                                    if (result instanceof View && ChatTimestamp.isRow((View) result)) {
+                                        row = (View) result;
+                                    }
+                                    if (row == null) {
+                                        for (int i = 0; i < argumentCount && row == null; i++) {
+                                            row = ChatTimestamp.rowFromArg(chain.getArg(i));
+                                        }
+                                    }
+                                    if (row != null) ChatTimestamp.update(row);
+                                }
+                                return result;
+                            });
+                    binds++;
+                } catch (Throwable error) {
+                    failure("exact time adapter method hook skipped", error);
+                }
+            }
+
+            // ListView adapter path used by the domestic 8.0.80 build.
+            try {
+                Method getView = adapterClass.getDeclaredMethod(
+                        "getView", int.class, View.class, android.view.ViewGroup.class);
+                getView.setAccessible(true);
+                hook(getView)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.exact-time.list-bind")
+                        .intercept(chain -> {
+                            boolean main = Looper.myLooper() == Looper.getMainLooper();
+                            Object old = chain.getArg(1);
+                            if (main && old instanceof View && ChatTimestamp.isRow((View) old)) {
+                                ChatTimestamp.restore((View) old);
+                            }
+                            Object result = chain.proceed();
+                            if (main && result instanceof View
+                                    && ChatTimestamp.isRow((View) result)) {
+                                ChatTimestamp.update((View) result);
+                            }
+                            return result;
+                        });
+                binds++;
+            } catch (NoSuchMethodException ignored) {
+                info("exact time ListView adapter path not present");
+            }
+
+            Method measure = null;
+            for (Class<?> current = rowClass; current != null; current = current.getSuperclass()) {
+                try {
+                    measure = current.getDeclaredMethod("onMeasure", int.class, int.class);
+                    break;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            if (measure != null) {
+                measure.setAccessible(true);
+                hook(measure)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.exact-time.measure")
+                        .intercept(chain -> {
+                            Object target = chain.getThisObject();
+                            if (target instanceof View
+                                    && Looper.myLooper() == Looper.getMainLooper()) {
+                                ChatTimestamp.update((View) target);
+                            }
+                            return chain.proceed();
+                        });
+            }
+            info("exact message time hook installed; bindHooks=" + binds
+                    + " seconds=" + seconds + " (device verification pending)");
+        } catch (Throwable error) {
+            failure("exact message time hook unavailable; existing hooks preserved", error);
         }
     }
 
