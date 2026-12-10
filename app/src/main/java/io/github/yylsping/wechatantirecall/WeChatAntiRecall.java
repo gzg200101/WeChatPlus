@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Message;
+import android.os.Messenger;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Handler;
