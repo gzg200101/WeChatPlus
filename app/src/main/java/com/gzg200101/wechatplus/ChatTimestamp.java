@@ -24,7 +24,7 @@ import java.lang.ref.WeakReference;
  * Per-message time overlay for the verified WeChat 8.0.80 chat row.
  * Adapted with attribution to the MIT-licensed ZilinVchat project (Copyright (c) 2026 zilin).
  * This implementation intentionally keeps WeChat's native time header and only adds a
- * small local-time label below the message avatar for rows with an unambiguous message tag.
+ * small local-time label directly below each message bubble for rows with an unambiguous message tag.
  */
 public final class ChatTimestamp {
     private static final String AVATAR_CLASS = "com.tencent.mm.ui.chatting.view.ChattingAvatarImageView";
@@ -140,15 +140,19 @@ public final class ChatTimestamp {
         if (avatar == null || !AVATAR_CLASS.equals(avatar.getClass().getName())) {
             avatar = findAvatar(row);
         }
+        Object bubbleObject = field(holder, "b");
+        View bubble = bubbleObject instanceof View ? (View) bubbleObject : row.findViewById(domestic ? 0x7f0a0f7e : 0x7f0a0f75);
+        if (bubble == null || !belongs(bubble, row)) bubble = content;
         Object timeObject = field(holder, "timeTV");
         TextView nativeTime = timeObject instanceof TextView ? (TextView) timeObject : null;
         if (nativeTime == null) {
             View found = row.findViewById(timeId);
             if (found instanceof TextView) nativeTime = (TextView) found;
         }
-        if (content == null || avatar == null
+        if (content == null || avatar == null || bubble == null
                 || !belongs(content, row) || !belongs(avatar, content)
                 || !AVATAR_CLASS.equals(avatar.getClass().getName())
+                || !belongs(bubble, row)
                 || (nativeTime != null && !belongs(nativeTime, row))) {
             android.util.Log.w("WeChatAntiRecall", "exact time views not resolved: row="
                     + row.getClass().getName() + " id=" + row.getId()
@@ -179,14 +183,14 @@ public final class ChatTimestamp {
         State state;
         synchronized (STATES) {
             state = STATES.get(row);
-            if (state != null && (state.avatar.get() != avatar || state.content.get() != content
+            if (state != null && (state.avatar.get() != bubble || state.content.get() != content
                     || state.nativeTime.get() != nativeTime)) {
                 STATES.remove(row);
                 state.restore(row);
                 state = null;
             }
             if (state == null) {
-                state = new State(row, content, avatar, nativeTime);
+                state = new State(row, content, bubble, nativeTime);
                 STATES.put(row, state);
                 row.getOverlay().add(state.label);
                 row.addOnLayoutChangeListener(LAYOUT);
