@@ -11,6 +11,9 @@
             android:name=".RecallRecordProvider"
             android:authorities="com.gzg200101.wechatplus.records"
             android:exported="true" />
+        <service
+            android:name=".CompanionBridgeService"
+            android:exported="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
