@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
         <package android:name="com.tencent.mm" />
+        <package android:name="com.gzg200101.wechatplus" />
     </queries>
     <application
         android:allowBackup="false"
