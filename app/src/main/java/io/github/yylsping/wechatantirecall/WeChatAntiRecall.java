@@ -2,6 +2,8 @@ package io.github.yylsping.wechatantirecall;
 
 import android.app.Application;
 import android.content.Context;
+import android.net.Uri;
+import android.os.Bundle;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -154,6 +156,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private final ScheduledThreadPoolExecutor finalizer = createFinalizer();
 
     private volatile boolean mainProcess;
+    private volatile Context hostContext;
     private volatile ReflectionCache reflection;
 
     @Override
@@ -198,6 +201,7 @@ public final class WeChatAntiRecall extends XposedModule {
         if (!businessHooksInstalled.compareAndSet(false, true)) return;
         try {
             Context appContext = context.getApplicationContext();
+            hostContext = appContext;
             PackageInfo info = appContext.getPackageManager().getPackageInfo(TARGET_PACKAGE, 0);
             long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? info.getLongVersionCode() : info.versionCode;
@@ -258,8 +262,9 @@ public final class WeChatAntiRecall extends XposedModule {
 
                         long createTime = number(invoke(
                                 cache.messageGetCreateTime, original)).longValue();
+                        String originalContent = (String) invoke(cache.messageGetContent, original);
                         recall = new RecallContext(talker, serverId, localId, type, createTime,
-                                buildRecallNotice((String) chain.getArg(3)));
+                                originalContent, buildRecallNotice((String) chain.getArg(3)));
                     } catch (Throwable error) {
                         failure("revoke inspection failed; native handling preserved", error);
                         return chain.proceed();
@@ -271,6 +276,7 @@ public final class WeChatAntiRecall extends XposedModule {
                             + " serverId=" + recall.serverId
                             + " originalType=" + recall.originalType
                             + "; local overwrite skipped");
+                    appendRecallRecord(recall);
                     try {
                         finalizer.schedule(() -> finalizeRecall(recall),
                                 750, TimeUnit.MILLISECONDS);
@@ -430,6 +436,26 @@ public final class WeChatAntiRecall extends XposedModule {
             }
         }
         return "\u5bf9\u65b9\u5c1d\u8bd5\u64a4\u56de\u4e00\u6761\u6d88\u606f";
+    }
+
+    private void appendRecallRecord(RecallContext recall) {
+        Context context = hostContext;
+        if (context == null) return;
+        try {
+            Bundle data = new Bundle();
+            data.putString("talker", recall.talker);
+            data.putLong("server_id", recall.serverId);
+            data.putLong("local_id", recall.localId);
+            data.putInt("message_type", recall.originalType);
+            data.putLong("create_time", recall.createTime);
+            data.putString("content", recall.originalContent);
+            context.getContentResolver().call(
+                    Uri.parse("content://com.gzg200101.wechatplus.records"),
+                    "append_recall", null, data);
+            info("local recall record forwarded to WeChatPlus");
+        } catch (Throwable error) {
+            failure("local recall record forwarding failed", error);
+        }
     }
 
     private void finalizeRecall(RecallContext recall) {
@@ -927,15 +953,17 @@ public final class WeChatAntiRecall extends XposedModule {
         final long localId;
         final int originalType;
         final long createTime;
+        final String originalContent;
         final String noticeText;
 
         RecallContext(String talker, long serverId, long localId, int originalType,
-                      long createTime, String noticeText) {
+                      long createTime, String originalContent, String noticeText) {
             this.talker = talker;
             this.serverId = serverId;
             this.localId = localId;
             this.originalType = originalType;
             this.createTime = createTime;
+            this.originalContent = originalContent;
             this.noticeText = noticeText;
         }
     }
