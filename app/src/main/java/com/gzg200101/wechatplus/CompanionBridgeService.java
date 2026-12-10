@@ -34,6 +34,7 @@ public final class CompanionBridgeService extends Service {
                 result.putBoolean("text_recall", prefs.getBoolean("text_recall", true));
                 result.putBoolean("image_recall", prefs.getBoolean("image_recall", true));
                 result.putBoolean("moments_recall", prefs.getBoolean("moments_recall", true));
+                result.putBoolean("moments_ads", prefs.getBoolean("moments_ads", false));
                 if (message.replyTo != null) {
                     Message reply = Message.obtain(null, MSG_TIME_SETTINGS);
                     reply.setData(result);
