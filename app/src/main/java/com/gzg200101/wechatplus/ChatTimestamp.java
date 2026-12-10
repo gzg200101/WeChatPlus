@@ -114,7 +114,7 @@ public final class ChatTimestamp {
             return;
         }
 
-        Object message = resolveMessage(content, avatarId, maskId);
+        Object message = resolveMessage(row, content, avatarId, maskId);
         if (message == null) { restore(row); return; }
         Object rawTime = field(message, "field_createTime");
         if (!(rawTime instanceof Long)) { restore(row); return; }
@@ -150,7 +150,24 @@ public final class ChatTimestamp {
         if (state != null) state.reserveAndDraw(view);
     };
 
-    private static Object resolveMessage(View content, int avatarId, int maskId) {
+    private static Object resolveMessage(View row, View content, int avatarId, int maskId) {
+        // WeChat 8.0.80 has two holder layouts. Prefer the holder's bound message
+        // controls; scanning arbitrary long-clickable descendants can find nested
+        // quote/emoji controls and reject an otherwise valid text row as ambiguous.
+        Object holder = row.getTag();
+        boolean domestic = row.getId() == 0x7f0a0ffa;
+        int bubbleId = domestic ? 0x7f0a0f7e : 0x7f0a0f75;
+        Object bubble = field(holder, "b");
+        if (bubble instanceof View && belongs((View) bubble, content)
+                && ((View) bubble).getId() == bubbleId) {
+            Object message = messageFromTag(((View) bubble).getTag());
+            if (message != null) return message;
+        }
+        Object clickArea = field(holder, "clickArea");
+        if (clickArea instanceof View && belongs((View) clickArea, content)) {
+            Object message = messageFromTag(((View) clickArea).getTag());
+            if (message != null) return message;
+        }
         Candidate candidate = new Candidate();
         scan(content, candidate, avatarId, maskId, new int[]{100});
         return candidate.conflict ? null : candidate.message;
