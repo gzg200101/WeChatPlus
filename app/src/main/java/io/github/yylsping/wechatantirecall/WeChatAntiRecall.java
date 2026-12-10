@@ -3,6 +3,7 @@ package io.github.yylsping.wechatantirecall;
 import android.app.Application;
 import com.gzg200101.wechatplus.ChatTimestamp;
 import android.content.Context;
+import android.content.ContentValues;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
@@ -231,6 +232,7 @@ public final class WeChatAntiRecall extends XposedModule {
             hookNativeLocatorSpan(cache);
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
+            hookSnsAntiRecall(loader);
             hookChatTimestamp(loader);
             this.info("hooks installed at Application.attach for WeChat "
                     + spec.versionName + " (" + spec.versionCode
@@ -238,6 +240,181 @@ public final class WeChatAntiRecall extends XposedModule {
         } catch (Throwable error) {
             failure("business hook installation failed", error);
         }
+    }
+
+    /**
+     * Preserve remote Moments posts when WeChat applies its local deletion update.
+     * This is deliberately isolated from the chat revoke hook.
+     */
+    private void hookSnsAntiRecall(ClassLoader loader) {
+        String[] candidates = {
+                "com.tencent.wcdb.database.SQLiteDatabase",
+                "com.tencent.wcdb.compat.SQLiteDatabase",
+                "android.database.sqlite.SQLiteDatabase"
+        };
+        int installed = 0;
+        for (String className : candidates) {
+            try {
+                Class<?> dbClass = Class.forName(className, false, loader);
+                for (Method candidate : dbClass.getDeclaredMethods()) {
+                    if (!("update".equals(candidate.getName())
+                            || "updateWithOnConflict".equals(candidate.getName()))) continue;
+                    if (candidate.getReturnType() != int.class) continue;
+                    boolean hasValues = false;
+                    boolean hasTable = false;
+                    for (Class<?> parameter : candidate.getParameterTypes()) {
+                        if (ContentValues.class.isAssignableFrom(parameter)) hasValues = true;
+                        if (parameter == String.class) hasTable = true;
+                    }
+                    if (!hasValues || !hasTable) continue;
+                    try {
+                        candidate.setAccessible(true);
+                        hook(candidate)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .setId("wechatplus.moments-anti-recall."
+                                        + className.replace('.', '_') + "." + candidate.getName()
+                                        + "." + candidate.getParameterCount())
+                                .intercept(chain -> {
+                                    try {
+                                        Object[] args = new Object[candidate.getParameterCount()];
+                                        for (int i = 0; i < args.length; i++) {
+                                            args[i] = chain.getArg(i);
+                                        }
+                                        preserveMomentDeletion(args);
+                                    } catch (Throwable error) {
+                                        failure("Moments anti-recall update inspection failed", error);
+                                    }
+                                    return chain.proceed();
+                                });
+                        installed++;
+                    } catch (Throwable error) {
+                        failure("Moments anti-recall method hook skipped: " + candidate, error);
+                    }
+                }
+                info("Moments anti-recall database class checked: " + className);
+            } catch (ClassNotFoundException ignored) {
+                info("Moments anti-recall database class not present: " + className);
+            } catch (Throwable error) {
+                failure("Moments anti-recall database hook failed: " + className, error);
+            }
+        }
+        info("Moments anti-recall hooks installed=" + installed
+                + " (WeChat 8.0.80 / 3202; device verification pending)");
+    }
+
+    private void preserveMomentDeletion(Object[] args) {
+        if (args == null) return;
+        String table = null;
+        ContentValues values = null;
+        for (Object arg : args) {
+            if (arg instanceof String && table == null) table = (String) arg;
+            if (arg instanceof ContentValues) values = (ContentValues) arg;
+        }
+        if (!"SnsInfo".equals(table) || values == null) return;
+
+        Integer type = getInteger(values, "type", "field_type");
+        Integer sourceType = getInteger(values, "sourceType", "field_sourceType");
+        if (type == null || sourceType == null || sourceType != 0) return;
+        if (type != 1 && type != 2 && type != 3 && type != 15) return;
+
+        values.remove("sourceType");
+        values.remove("field_sourceType");
+        markMomentContent(values, "content");
+        markMomentContent(values, "field_content");
+        markMomentDescription(values, "contentDesc");
+        markMomentDescription(values, "field_contentDesc");
+        info("Moments anti-recall intercepted local delete update; type=" + type);
+    }
+
+    private static Integer getInteger(ContentValues values, String first, String second) {
+        try {
+            Integer value = values.getAsInteger(first);
+            return value != null ? value : values.getAsInteger(second);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void markMomentDescription(ContentValues values, String key) {
+        try {
+            String old = values.getAsString(key);
+            if (old != null && !old.startsWith("[已删除]")) {
+                values.put(key, "[已删除] " + old);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void markMomentContent(ContentValues values, String key) {
+        try {
+            byte[] old = values.getAsByteArray(key);
+            byte[] updated = prependMomentDeletedLabel(old);
+            if (updated != null && updated != old) values.put(key, updated);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * SnsInfo.content is protobuf data. Field tag 0x2A is the length-delimited
+     * text field used by the supported WeChat schema. Preserve all other bytes.
+     */
+    private static byte[] prependMomentDeletedLabel(byte[] message) {
+        if (message == null || message.length < 3) return null;
+        final byte[] label = "[已删除] ".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (int i = 0; i < message.length; i++) {
+            if ((message[i] & 0xFF) != 0x2A) continue;
+            int lengthStart = i + 1;
+            int value = 0;
+            int shift = 0;
+            int cursor = lengthStart;
+            boolean valid = false;
+            while (cursor < message.length && shift < 35) {
+                int b = message[cursor++] & 0xFF;
+                value |= (b & 0x7F) << shift;
+                if ((b & 0x80) == 0) {
+                    valid = true;
+                    break;
+                }
+                shift += 7;
+            }
+            if (!valid || value < 0 || cursor + value > message.length) continue;
+            if (value >= label.length) {
+                boolean alreadyMarked = true;
+                for (int j = 0; j < label.length; j++) {
+                    if (message[cursor + j] != label[j]) {
+                        alreadyMarked = false;
+                        break;
+                    }
+                }
+                if (alreadyMarked) return null;
+            }
+
+            int newLength = value + label.length;
+            byte[] encodedLength = encodeProtoVarint(newLength);
+            byte[] result = new byte[i + 1 + encodedLength.length
+                    + label.length + value + (message.length - cursor - value)];
+            int out = 0;
+            System.arraycopy(message, 0, result, out, i + 1);
+            out += i + 1;
+            System.arraycopy(encodedLength, 0, result, out, encodedLength.length);
+            out += encodedLength.length;
+            System.arraycopy(label, 0, result, out, label.length);
+            out += label.length;
+            System.arraycopy(message, cursor, result, out, message.length - cursor);
+            return result;
+        }
+        return null;
+    }
+
+    private static byte[] encodeProtoVarint(int value) {
+        byte[] buffer = new byte[5];
+        int count = 0;
+        while ((value & ~0x7F) != 0) {
+            buffer[count++] = (byte) ((value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+        buffer[count++] = (byte) value;
+        return java.util.Arrays.copyOf(buffer, count);
     }
 
     /**
