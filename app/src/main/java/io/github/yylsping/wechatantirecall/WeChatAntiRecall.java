@@ -185,7 +185,9 @@ public final class WeChatAntiRecall extends XposedModule {
     private final SharedPreferences.OnSharedPreferenceChangeListener timeSettingsListener =
             (preferences, key) -> {
                 if (key == null || "exact_time".equals(key) || "time_seconds".equals(key)
-                        || "module_enabled".equals(key)) applyRemoteTimeSettings();
+                        || "module_enabled".equals(key) || "text_recall".equals(key)
+                        || "image_recall".equals(key) || "moments_recall".equals(key)
+                        || "moments_ads".equals(key)) applyRemoteTimeSettings();
             };
 
     @Override
@@ -501,8 +503,16 @@ public final class WeChatAntiRecall extends XposedModule {
         boolean enabled = preferences.getBoolean("exact_time", false);
         boolean seconds = preferences.getBoolean("time_seconds", true);
         moduleEnabled = preferences.getBoolean("module_enabled", true);
-        info("exact time settings received through LSPosed Remote Preferences: module_enabled="
-                + moduleEnabled + " exact_time=" + enabled + " time_seconds=" + seconds);
+        textRecallEnabled = preferences.getBoolean("text_recall", true);
+        imageRecallEnabled = preferences.getBoolean("image_recall", true);
+        momentsRecallEnabled = preferences.getBoolean("moments_recall", true);
+        momentsAdsEnabled = preferences.getBoolean("moments_ads", false);
+        info("remote settings applied: module_enabled=" + moduleEnabled
+                + " text_recall=" + textRecallEnabled
+                + " image_recall=" + imageRecallEnabled
+                + " moments_recall=" + momentsRecallEnabled
+                + " moments_ads=" + momentsAdsEnabled
+                + " exact_time=" + enabled + " time_seconds=" + seconds);
         installChatTimestampHooks(timestampClassLoader, enabled && moduleEnabled, seconds);
     }
 
