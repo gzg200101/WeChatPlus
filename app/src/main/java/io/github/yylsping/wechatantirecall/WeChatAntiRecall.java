@@ -338,8 +338,8 @@ public final class WeChatAntiRecall extends XposedModule {
     private static void markMomentDescription(ContentValues values, String key) {
         try {
             String old = values.getAsString(key);
-            if (old != null && !old.startsWith("[已删除]")) {
-                values.put(key, "[已删除] " + old);
+            if (old != null && !old.startsWith("【已删除】")) {
+                values.put(key, "【已删除】 " + old);
             }
         } catch (Throwable ignored) {
         }
@@ -360,7 +360,7 @@ public final class WeChatAntiRecall extends XposedModule {
      */
     private static byte[] prependMomentDeletedLabel(byte[] message) {
         if (message == null || message.length < 3) return null;
-        final byte[] label = "[已删除] ".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        final byte[] label = "【已删除】 ".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         for (int i = 0; i < message.length; i++) {
             if ((message[i] & 0xFF) != 0x2A) continue;
             int lengthStart = i + 1;
