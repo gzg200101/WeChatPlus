@@ -164,6 +164,10 @@ public final class WeChatAntiRecall extends XposedModule {
     private final ScheduledThreadPoolExecutor finalizer = createFinalizer();
 
     private volatile boolean mainProcess;
+    private volatile boolean moduleEnabled = true;
+    private volatile boolean textRecallEnabled = true;
+    private volatile boolean imageRecallEnabled = true;
+    private volatile boolean momentsRecallEnabled = true;
     private volatile Context hostContext;
     private volatile Messenger companionMessenger;
     private final AtomicBoolean companionBindStarted = new AtomicBoolean(false);
@@ -303,7 +307,7 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     private void preserveMomentDeletion(Object[] args) {
-        if (args == null) return;
+        if (!moduleEnabled || !momentsRecallEnabled || args == null) return;
         String table = null;
         ContentValues values = null;
         for (Object arg : args) {
@@ -442,9 +446,16 @@ public final class WeChatAntiRecall extends XposedModule {
                             Bundle settings = message.getData();
                             boolean enabled = settings.getBoolean("exact_time", false);
                             boolean seconds = settings.getBoolean("time_seconds", true);
-                            info("companion bridge settings received: exact_time=" + enabled
-                                    + " time_seconds=" + seconds);
-                            installChatTimestampHooks(loader, enabled, seconds);
+                            moduleEnabled = settings.getBoolean("module_enabled", true);
+                            textRecallEnabled = settings.getBoolean("text_recall", true);
+                            imageRecallEnabled = settings.getBoolean("image_recall", true);
+                            momentsRecallEnabled = settings.getBoolean("moments_recall", true);
+                            info("companion bridge settings received: module_enabled=" + moduleEnabled
+                                    + " text_recall=" + textRecallEnabled
+                                    + " image_recall=" + imageRecallEnabled
+                                    + " moments_recall=" + momentsRecallEnabled
+                                    + " exact_time=" + enabled + " time_seconds=" + seconds);
+                            installChatTimestampHooks(loader, enabled && moduleEnabled, seconds);
                         }
                     });
                     try {
@@ -619,6 +630,11 @@ public final class WeChatAntiRecall extends XposedModule {
                         }
 
                         int type = number(invoke(cache.messageGetType, original)).intValue();
+                        if (!moduleEnabled || (type == 1 && !textRecallEnabled)
+                                || (type == 3 && !imageRecallEnabled)) {
+                            info("recall protection disabled by user for type=" + type);
+                            return chain.proceed();
+                        }
                         boolean nativeRevokeProcessed = Boolean.TRUE.equals(
                                 invoke(cache.messageIsNativeRevokeProcessed, original));
                         if (nativeRevokeProcessed || isNativeRecallType(type)) {
