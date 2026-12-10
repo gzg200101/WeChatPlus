@@ -28,6 +28,7 @@ public final class RecallRecordProvider extends ContentProvider {
                     getContext().getSharedPreferences("wechatplus_settings", 0);
             result.putBoolean("exact_time", timeSettings.getBoolean("exact_time", false));
             result.putBoolean("time_seconds", timeSettings.getBoolean("time_seconds", true));
+            result.putBoolean("module_enabled", timeSettings.getBoolean("module_enabled", true));
             return result;
         }
         if (!"append_recall".equals(method) || extras == null) {
