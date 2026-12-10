@@ -6,6 +6,7 @@
         <provider android:authorities="com.gzg200101.wechatplus.records" />
     </queries>
     <application
+        android:name=".WeChatPlusApp"
         android:allowBackup="false"
         android:label="WeChatPlus"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
