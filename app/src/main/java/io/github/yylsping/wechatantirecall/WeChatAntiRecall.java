@@ -185,6 +185,18 @@ public final class WeChatAntiRecall extends XposedModule {
     private static final int MSG_APPEND_RECALL = 3;
     private volatile ReflectionCache reflection;
     private volatile ClassLoader timestampClassLoader;
+    private final Messenger settingsReplyMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
+        @Override public void handleMessage(Message message) {
+            if (message.what != MSG_TIME_SETTINGS) return;
+            Bundle settings = message.getData();
+            boolean enabled = settings.getBoolean("exact_time", false);
+            boolean seconds = settings.getBoolean("time_seconds", true);
+            moduleEnabled = settings.getBoolean("module_enabled", true);
+            info("exact time settings received through explicit companion service: module_enabled="
+                    + moduleEnabled + " exact_time=" + enabled + " time_seconds=" + seconds);
+            installChatTimestampHooks(timestampClassLoader, enabled && moduleEnabled, seconds);
+        }
+    });
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
