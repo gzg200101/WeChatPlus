@@ -30,6 +30,10 @@ public final class CompanionBridgeService extends Service {
                 Bundle result = new Bundle();
                 result.putBoolean("exact_time", prefs.getBoolean("exact_time", false));
                 result.putBoolean("time_seconds", prefs.getBoolean("time_seconds", true));
+                result.putBoolean("module_enabled", prefs.getBoolean("module_enabled", true));
+                result.putBoolean("text_recall", prefs.getBoolean("text_recall", true));
+                result.putBoolean("image_recall", prefs.getBoolean("image_recall", true));
+                result.putBoolean("moments_recall", prefs.getBoolean("moments_recall", true));
                 if (message.replyTo != null) {
                     Message reply = Message.obtain(null, MSG_TIME_SETTINGS);
                     reply.setData(result);
