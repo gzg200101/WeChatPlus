@@ -26,7 +26,7 @@ import java.lang.ref.WeakReference;
  * This implementation intentionally keeps WeChat's native time header and only adds a
  * small local-time label below the message avatar for rows with an unambiguous message tag.
  */
-final class ChatTimestamp {
+public final class ChatTimestamp {
     private static final String ROW_CLASS = "com.tencent.mm.ui.chatting.viewitems.kh";
     private static final String MESSAGE_CLASS = "com.tencent.mm.storage.f9";
     private static final String WRAPPER_PREFIX = "com.tencent.mm.ui.chatting.viewitems.";
@@ -37,18 +37,18 @@ final class ChatTimestamp {
 
     private ChatTimestamp() {}
 
-    static void configure(boolean on, boolean showSeconds) {
+    public static void configure(boolean on, boolean showSeconds) {
         enabled = on;
         seconds = showSeconds;
     }
 
-    static boolean isRow(View view) {
+    public static boolean isRow(View view) {
         if (view == null || !ROW_CLASS.equals(view.getClass().getName())) return false;
         int id = view.getId();
         return id == 0x7f0a0ffa || id == 0x7f0a0ff1;
     }
 
-    static View rowFromArg(Object value) {
+    public static View rowFromArg(Object value) {
         if (value instanceof View && isRow((View) value)) return (View) value;
         if (value == null) return null;
         Object item = field(value, "itemView");
@@ -71,14 +71,14 @@ final class ChatTimestamp {
         return null;
     }
 
-    static void restore(View row) {
+    public static void restore(View row) {
         if (row == null) return;
         State state;
         synchronized (STATES) { state = STATES.remove(row); }
         if (state != null) state.restore(row);
     }
 
-    static void update(View row) {
+    public static void update(View row) {
         if (!isRow(row)) return;
         if (!enabled) { restore(row); return; }
         try {
