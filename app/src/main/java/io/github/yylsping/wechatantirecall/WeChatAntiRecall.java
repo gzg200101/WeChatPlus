@@ -323,10 +323,13 @@ public final class WeChatAntiRecall extends XposedModule {
 
         values.remove("sourceType");
         values.remove("field_sourceType");
-        markMomentContent(values, "content");
-        markMomentContent(values, "field_content");
-        markMomentDescription(values, "contentDesc");
-        markMomentDescription(values, "field_contentDesc");
+        // Add the marker in one display field only. Updating both protobuf
+        // content and contentDesc can make WeChat render the label twice.
+        if (values.containsKey("contentDesc")) {
+            markMomentDescription(values, "contentDesc");
+        } else if (values.containsKey("field_contentDesc")) {
+            markMomentDescription(values, "field_contentDesc");
+        }
         info("Moments anti-recall intercepted local delete update; type=" + type);
     }
 
