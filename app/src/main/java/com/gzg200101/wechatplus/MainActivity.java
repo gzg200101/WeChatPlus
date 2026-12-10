@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("功能开关和本地记录界面已就绪。尚未接入微信消息处理钩子，开启开关不会单独产生防撤回效果。");
+        note.setText("已接入微信 8.0.80（3202）防撤回核心 Hook。当前仅核心防撤回逻辑已接入；下方其他功能开关尚未全部连接到微信消息处理，请勿视为已生效。");
         note.setTextSize(14);
         root.addView(note);
 
