@@ -1,101 +1,239 @@
 package com.gzg200101.wechatplus;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
+    private static final String PREFS = "wechatplus_settings";
     private SharedPreferences prefs;
-    private LinearLayout root;
-    private TextView logsView;
+    private LinearLayout page;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences("wechatplus_settings", MODE_PRIVATE);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         showSettings();
     }
 
-    private void showSettings() {
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(36, 36, 36, 36);
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
 
-        TextView title = new TextView(this);
-        title.setText("WeChatPlus 1.0\n消息增强设置");
-        title.setTextSize(24);
-        root.addView(title);
+    private TextView text(String value, float size) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(0xFF202124);
+        return view;
+    }
 
-        TextView note = new TextView(this);
-        note.setText("已接入微信 8.0.80（3202）文字/图片防撤回及本地撤回记录。消息精确时间通过 LSPosed 远程配置同步，开关变更后自动生效。");
-        note.setTextSize(14);
-        root.addView(note);
+    private void beginPage(String heading, String description) {
+        ScrollView scroll = new ScrollView(this);
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(20), dp(22), dp(20), dp(28));
+        scroll.addView(page);
 
-        addSwitch("文字消息防撤回", "text_recall");
-        addSwitch("图片消息防撤回", "image_recall");
-        addSwitch("朋友圈防撤回（含【已删除】标记）", "moments_recall");
-        addSwitch("朋友圈广告过滤（实验）", "moments_ads");
-        addSwitch("显示消息精确时间（气泡正下方）", "exact_time");
-        addSwitch("时间显示到秒", "time_seconds");
-        addSwitch("记录撤回消息", "recall_log");
-        addSwitch("保存本地记录", "local_record");
-        addSwitch("启用增强模块", "module_enabled");
+        TextView title = text(heading, 25);
+        title.setTypeface(null, 1);
+        page.addView(title);
 
-        Button viewLogs = new Button(this);
-        viewLogs.setText("查看本地记录");
-        viewLogs.setOnClickListener(v -> showLogs());
-        root.addView(viewLogs);
+        TextView note = text(description, 14);
+        note.setTextColor(0xFF5F6368);
+        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        noteParams.topMargin = dp(8);
+        noteParams.bottomMargin = dp(18);
+        page.addView(note, noteParams);
+        setContentView(scroll);
+    }
 
-        Button clearLogs = new Button(this);
-        clearLogs.setText("清空本地记录");
-        clearLogs.setOnClickListener(v -> {
-            getSharedPreferences("wechatplus_logs", MODE_PRIVATE).edit().clear().apply();
-            showLogs();
-        });
-        root.addView(clearLogs);
-
-        setContentView(root);
+    private void addSection(String title, String description) {
+        TextView heading = text(title, 18);
+        heading.setTypeface(null, 1);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(18);
+        params.bottomMargin = dp(4);
+        page.addView(heading, params);
+        if (description != null && !description.isEmpty()) {
+            TextView subtitle = text(description, 12);
+            subtitle.setTextColor(0xFF777777);
+            page.addView(subtitle);
+        }
     }
 
     private void addSwitch(String label, String key) {
         Switch sw = new Switch(this);
         sw.setText(label);
-        sw.setTextSize(17);
-        sw.setPadding(0, 22, 0, 22);
-        sw.setChecked(prefs.getBoolean(key, key.equals("module_enabled") || key.equals("local_record") || key.equals("recall_log") || key.equals("time_seconds")));
-        sw.setOnCheckedChangeListener((button, checked) -> WeChatPlusApp.setRemoteBoolean(this, key, checked));
-        root.addView(sw);
+        sw.setTextSize(16);
+        sw.setPadding(0, dp(12), 0, dp(12));
+        boolean defaultValue = key.equals("module_enabled") || key.equals("local_record")
+                || key.equals("recall_log") || key.equals("time_seconds")
+                || key.equals("text_recall") || key.equals("image_recall")
+                || key.equals("moments_recall");
+        sw.setChecked(prefs.getBoolean(key, defaultValue));
+        sw.setOnCheckedChangeListener((button, checked) ->
+                WeChatPlusApp.setRemoteBoolean(this, key, checked));
+        page.addView(sw);
+    }
+
+    private void addButton(String label, Runnable action) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setOnClickListener(v -> action.run());
+        page.addView(button);
+    }
+
+    private void showSettings() {
+        beginPage("WeChatPlus", "独立功能设置 · 微信 8.0.80（3202）\n每项功能可单独开关。设置保存在本机，并在 LSPosed 服务连接后同步。");
+
+        addSection("模块总开关", "关闭后暂停增强模块功能。");
+        addSwitch("启用 WeChatPlus", "module_enabled");
+
+        addSection("消息显示", "聊天气泡下方的精确时间显示。");
+        addSwitch("显示消息精确时间", "exact_time");
+        addSwitch("时间显示到秒", "time_seconds");
+
+        addSection("消息防撤回", "保留当前版本已有的防撤回选项。");
+        addSwitch("文字消息防撤回", "text_recall");
+        addSwitch("图片消息防撤回", "image_recall");
+
+        addSection("朋友圈", "朋友圈相关选项。");
+        addSwitch("朋友圈防撤回", "moments_recall");
+        addSwitch("朋友圈广告过滤（实验）", "moments_ads");
+
+        addSection("本地记录", "记录保存在本机应用私有空间，不上传。");
+        addSwitch("记录撤回消息", "recall_log");
+        addSwitch("保存本地记录", "local_record");
+        addButton("查看本地记录", this::showLogs);
+        addButton("清空本地记录", () -> {
+            getSharedPreferences("wechatplus_logs", MODE_PRIVATE).edit().clear().apply();
+            Toast.makeText(this, "本地记录已清空", Toast.LENGTH_SHORT).show();
+        });
+
+        addSection("快捷工具", "第一版先支持粘贴文本后复制或提取网址；微信聊天内长按快捷菜单会在后续版本单独接入。");
+        addButton("打开文本快捷工具", this::showTextTools);
+
+        TextView footer = text("开发版设置中心 · 新功能将在独立分支测试，不影响正式版 #71。", 12);
+        footer.setTextColor(0xFF777777);
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        footerParams.topMargin = dp(22);
+        page.addView(footer, footerParams);
+    }
+
+    private void showTextTools() {
+        beginPage("文本快捷工具", "粘贴一段聊天文字，可快速复制全文或提取其中的网址。此工具不会自动读取微信聊天记录。");
+
+        EditText input = new EditText(this);
+        input.setMinLines(5);
+        input.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        input.setTextSize(15);
+        input.setHint("在这里粘贴消息文字或链接…");
+        page.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(150)));
+
+        addButton("粘贴剪贴板内容", () -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null && clipboard.hasPrimaryClip()
+                    && clipboard.getPrimaryClip().getItemCount() > 0) {
+                CharSequence value = clipboard.getPrimaryClip().getItemAt(0).coerceToText(this);
+                input.setText(value);
+                input.setSelection(input.length());
+            } else {
+                Toast.makeText(this, "剪贴板为空", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        addButton("复制全部文字", () -> {
+            String value = input.getText().toString();
+            if (value.trim().isEmpty()) {
+                Toast.makeText(this, "请先输入或粘贴文字", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            copyToClipboard("WeChatPlus 文本", value);
+        });
+
+        TextView resultTitle = text("提取的网址", 17);
+        resultTitle.setTypeface(null, 1);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleParams.topMargin = dp(18);
+        page.addView(resultTitle, titleParams);
+
+        TextView result = text("尚未提取", 14);
+        result.setTextIsSelectable(true);
+        result.setPadding(0, dp(8), 0, dp(8));
+        page.addView(result);
+
+        final ArrayList<String> extracted = new ArrayList<>();
+        addButton("提取网址", () -> {
+            extracted.clear();
+            Matcher matcher = Pattern.compile("(?i)(https?://|www\\.)[^\\s<>\\\"']+").matcher(
+                    input.getText().toString());
+            while (matcher.find()) {
+                String url = matcher.group();
+                while (url.endsWith(".") || url.endsWith(",") || url.endsWith("!")
+                        || url.endsWith("?") || url.endsWith(")") || url.endsWith("]")) {
+                    url = url.substring(0, url.length() - 1);
+                }
+                if (!url.isEmpty() && !extracted.contains(url)) extracted.add(url);
+            }
+            if (extracted.isEmpty()) {
+                result.setText("没有找到网址");
+            } else {
+                StringBuilder builder = new StringBuilder();
+                for (String url : extracted) builder.append(url).append('\n');
+                result.setText(builder.toString().trim());
+            }
+        });
+
+        addButton("复制提取结果", () -> {
+            if (extracted.isEmpty()) {
+                Toast.makeText(this, "请先提取网址", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            StringBuilder builder = new StringBuilder();
+            for (String url : extracted) builder.append(url).append('\n');
+            copyToClipboard("WeChatPlus 链接", builder.toString().trim());
+        });
+
+        addButton("返回设置", this::showSettings);
+    }
+
+    private void copyToClipboard(String label, String value) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            Toast.makeText(this, "无法访问剪贴板", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, value));
+        Toast.makeText(this, "已复制到剪贴板", Toast.LENGTH_SHORT).show();
     }
 
     private void showLogs() {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(32, 32, 32, 32);
-
-        TextView heading = new TextView(this);
-        heading.setText("WeChatPlus 本地记录");
-        heading.setTextSize(22);
-        page.addView(heading);
-
-        logsView = new TextView(this);
-        logsView.setTextSize(14);
-        String logs = getSharedPreferences("wechatplus_logs", MODE_PRIVATE).getString("entries", "暂无记录");
-        logsView.setText(logs);
-        page.addView(logsView);
-
-        Button back = new Button(this);
-        back.setText("返回设置");
-        back.setOnClickListener(v -> showSettings());
-        page.addView(back);
-
-        scroll.addView(page);
-        setContentView(scroll);
+        beginPage("WeChatPlus 本地记录", "仅显示本机保存的撤回记录。");
+        TextView logs = text(getSharedPreferences("wechatplus_logs", MODE_PRIVATE)
+                .getString("entries", "暂无记录"), 14);
+        logs.setTextIsSelectable(true);
+        page.addView(logs);
+        addButton("返回设置", this::showSettings);
     }
 }
