@@ -588,6 +588,54 @@ public final class WeChatAntiRecall extends XposedModule {
                     + renderer.getDeclaringClass().getName() + "#" + renderer.getName()
                     + " parameters=" + renderer.getParameterCount()
                     + " seconds=" + seconds + " (device verification pending)");
+
+            // Secondary path for ordinary chat rows: observe adapter binding methods.
+            // The adapter path is optional; the version-resolved renderer hook above
+            // remains installed even if this obfuscated class is absent.
+            try {
+                Class<?> adapterClass = Class.forName(
+                        "com.tencent.mm.ui.chatting.adapter.k", false, loader);
+                int adapterHooks = 0;
+                for (Method candidate : adapterClass.getDeclaredMethods()) {
+                    if (!candidate.getName().equals("D0")
+                            || Modifier.isStatic(candidate.getModifiers())
+                            || Modifier.isAbstract(candidate.getModifiers())
+                            || candidate.isSynthetic()) continue;
+                    candidate.setAccessible(true);
+                    final int argumentCount = candidate.getParameterCount();
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.exact-time.adapter-bind-" + adapterHooks)
+                            .intercept(chain -> {
+                                boolean main = Looper.myLooper() == Looper.getMainLooper();
+                                View row = null;
+                                if (main) {
+                                    for (int i = 0; i < argumentCount && row == null; i++) {
+                                        row = ChatTimestamp.rowFromArg(chain.getArg(i));
+                                    }
+                                    if (row != null) ChatTimestamp.restore(row);
+                                }
+                                Object result = chain.proceed();
+                                if (main) {
+                                    if (result instanceof View && ChatTimestamp.isRow((View) result)) {
+                                        row = (View) result;
+                                    }
+                                    if (row == null) {
+                                        for (int i = 0; i < argumentCount && row == null; i++) {
+                                            row = ChatTimestamp.rowFromArg(chain.getArg(i));
+                                        }
+                                    }
+                                    if (row != null) ChatTimestamp.update(row);
+                                }
+                                return result;
+                            });
+                    adapterHooks++;
+                }
+                info("exact time adapter hooks installed=" + adapterHooks
+                        + " adapter=" + adapterClass.getName());
+            } catch (Throwable adapterError) {
+                failure("exact time optional adapter hook unavailable", adapterError);
+            }
         } catch (Throwable error) {
             failure("exact message time hook unavailable; existing hooks preserved", error);
         }
