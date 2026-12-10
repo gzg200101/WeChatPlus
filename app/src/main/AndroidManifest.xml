@@ -3,6 +3,7 @@
     <queries>
         <package android:name="com.tencent.mm" />
         <package android:name="com.gzg200101.wechatplus" />
+        <provider android:authorities="com.gzg200101.wechatplus.records" />
     </queries>
     <application
         android:allowBackup="false"
