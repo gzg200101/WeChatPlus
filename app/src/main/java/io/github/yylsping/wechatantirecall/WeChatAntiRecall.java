@@ -392,10 +392,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                     try {
                                         Object[] args = new Object[candidate.getParameterCount()];
                                         for (int i = 0; i < args.length; i++) args[i] = chain.getArg(i);
-                                        String table = null;
+                                        // WCDB signatures place the table name in argument 0.
+                                        // Do not mistake a WHERE clause or other String argument for it.
+                                        String table = args.length > 0 && args[0] instanceof String
+                                                ? (String) args[0] : null;
                                         ContentValues values = null;
                                         for (Object arg : args) {
-                                            if (table == null && arg instanceof String) table = (String) arg;
                                             if (arg instanceof ContentValues) values = (ContentValues) arg;
                                         }
                                         long changed = result instanceof Number
@@ -403,8 +405,14 @@ public final class WeChatAntiRecall extends XposedModule {
                                         if ("chatroom".equalsIgnoreCase(table) && changed > 0L) {
                                             String columns = values == null ? "(delete)"
                                                     : values.keySet().toString();
+                                            String memberlistMeta = values == null ? "absent"
+                                                    : describeStoredValue(values.get("memberlist"));
+                                            String roomdataMeta = values == null ? "absent"
+                                                    : describeStoredValue(values.get("roomdata"));
                                             info("group monitor database event: operation=" + operation
                                                     + " columns=" + columns + " rows=" + changed
+                                                    + " memberlist=" + memberlistMeta
+                                                    + " roomdata=" + roomdataMeta
                                                     + " class=" + className);
                                         }
                                     } catch (Throwable observerError) {
@@ -425,6 +433,23 @@ public final class WeChatAntiRecall extends XposedModule {
         }
         info("group monitor passive database hooks installed=" + installed
                 + " (schema discovery only; no group messages are modified)");
+    }
+
+    /**
+     * Log only storage type and size for group-member payload fields.
+     * Never log member names, IDs, serialized bytes, or message contents.
+     */
+    private static String describeStoredValue(Object value) {
+        if (value == null) return "null";
+        if (value instanceof byte[]) return "byte[" + ((byte[]) value).length + "]";
+        if (value instanceof String) return "String(length=" + ((String) value).length() + ")";
+        if (value instanceof CharSequence) return value.getClass().getSimpleName()
+                + "(length=" + ((CharSequence) value).length() + ")";
+        if (value instanceof java.util.Collection) return value.getClass().getSimpleName()
+                + "(size=" + ((java.util.Collection<?>) value).size() + ")";
+        if (value instanceof Map) return value.getClass().getSimpleName()
+                + "(size=" + ((Map<?, ?>) value).size() + ")";
+        return value.getClass().getName();
     }
 
     private void preserveMomentDeletion(Object[] args) {
