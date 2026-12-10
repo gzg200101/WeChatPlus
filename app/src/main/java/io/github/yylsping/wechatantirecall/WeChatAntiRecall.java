@@ -548,12 +548,8 @@ public final class WeChatAntiRecall extends XposedModule {
                 return;
             }
 
-            Class<?> rowClass = Class.forName(
-                    "com.tencent.mm.ui.chatting.viewitems.kh", false, loader);
-            if (!View.class.isAssignableFrom(rowClass)) {
-                info("exact message time skipped: chat row is not a View");
-                return;
-            }
+            // Do not gate installation on a guessed obfuscated row class. The row
+            // instance is identified at bind time by its avatar view hierarchy.
             Class<?> adapterClass = Class.forName(
                     "com.tencent.mm.ui.chatting.adapter.k", false, loader);
             int binds = 0;
@@ -594,7 +590,7 @@ public final class WeChatAntiRecall extends XposedModule {
                             });
                     binds++;
                 } catch (Throwable error) {
-                    failure("exact time adapter method hook skipped", error);
+                    failure("exact time adapter method hook skipped: " + candidate, error);
                 }
             }
 
@@ -623,31 +619,12 @@ public final class WeChatAntiRecall extends XposedModule {
                 info("exact time ListView adapter path not present");
             }
 
-            Method measure = null;
-            for (Class<?> current = rowClass; current != null; current = current.getSuperclass()) {
-                try {
-                    measure = current.getDeclaredMethod("onMeasure", int.class, int.class);
-                    break;
-                } catch (NoSuchMethodException ignored) {
-                }
+            info("exact message time hooks installed; adapter=" + adapterClass.getName()
+                    + " bindHooks=" + binds + " seconds=" + seconds
+                    + " (device verification pending)");
+            if (binds == 0) {
+                failure("exact message time: no supported adapter bind methods found", null);
             }
-            if (measure != null) {
-                measure.setAccessible(true);
-                hook(measure)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .setId("wechatplus.exact-time.measure")
-                        .intercept(chain -> {
-                            Object target = chain.getThisObject();
-                            Object result = chain.proceed();
-                            if (target instanceof View
-                                    && Looper.myLooper() == Looper.getMainLooper()) {
-                                ChatTimestamp.update((View) target);
-                            }
-                            return result;
-                        });
-            }
-            info("exact message time hooks installed after bridge settings; bindHooks="
-                    + binds + " seconds=" + seconds + " (device verification pending)");
         } catch (Throwable error) {
             failure("exact message time hook unavailable; existing hooks preserved", error);
         }
