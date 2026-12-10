@@ -16,7 +16,18 @@ public final class RecallRecordProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle result = new Bundle();
-        if (!"append_recall".equals(method) || extras == null || getContext() == null) {
+        if (getContext() == null) {
+            result.putBoolean("saved", false);
+            return result;
+        }
+        if ("get_time_settings".equals(method)) {
+            android.content.SharedPreferences timeSettings =
+                    getContext().getSharedPreferences("wechatplus_settings", 0);
+            result.putBoolean("exact_time", timeSettings.getBoolean("exact_time", false));
+            result.putBoolean("time_seconds", timeSettings.getBoolean("time_seconds", true));
+            return result;
+        }
+        if (!"append_recall".equals(method) || extras == null) {
             result.putBoolean("saved", false);
             return result;
         }
