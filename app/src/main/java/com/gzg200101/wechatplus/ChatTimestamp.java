@@ -82,6 +82,30 @@ public final class ChatTimestamp {
         return null;
     }
 
+    /**
+     * Walk the currently displayed WeChat hierarchy and update the smallest
+     * container that contains both an avatar and an identifiable message tag.
+     */
+    public static void updateVisibleRows(View root) {
+        if (!enabled || root == null) return;
+        scanVisibleRows(root);
+    }
+
+    private static void scanVisibleRows(View view) {
+        if (!(view instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) view;
+        if (findAvatar(group) != null && resolveMessage(group, group, -1, -1) != null) {
+            update(group);
+            return;
+        }
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child != null && child.getVisibility() == View.VISIBLE) {
+                scanVisibleRows(child);
+            }
+        }
+    }
+
     public static void restore(View row) {
         if (row == null) return;
         State state;
