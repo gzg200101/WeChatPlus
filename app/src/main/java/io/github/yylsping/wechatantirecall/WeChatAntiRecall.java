@@ -548,83 +548,46 @@ public final class WeChatAntiRecall extends XposedModule {
                 return;
             }
 
-            // Do not gate installation on a guessed obfuscated row class. The row
-            // instance is identified at bind time by its avatar view hierarchy.
-            Class<?> adapterClass = Class.forName(
-                    "com.tencent.mm.ui.chatting.adapter.k", false, loader);
-            int binds = 0;
-
-            for (Method candidate : adapterClass.getDeclaredMethods()) {
-                if (!candidate.getName().equals("D0")
-                        || Modifier.isStatic(candidate.getModifiers())
-                        || Modifier.isAbstract(candidate.getModifiers())
-                        || candidate.isSynthetic()) continue;
-                final int argumentCount = candidate.getParameterCount();
-                try {
-                    candidate.setAccessible(true);
-                    hook(candidate)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .setId("wechatplus.exact-time.recycler-bind-" + binds)
-                            .intercept(chain -> {
-                                boolean main = Looper.myLooper() == Looper.getMainLooper();
-                                View row = null;
-                                if (main) {
-                                    for (int i = 0; i < argumentCount && row == null; i++) {
-                                        row = ChatTimestamp.rowFromArg(chain.getArg(i));
-                                    }
-                                    if (row != null) ChatTimestamp.restore(row);
-                                }
-                                Object result = chain.proceed();
-                                if (main) {
-                                    if (result instanceof View && ChatTimestamp.isRow((View) result)) {
-                                        row = (View) result;
-                                    }
-                                    if (row == null) {
-                                        for (int i = 0; i < argumentCount && row == null; i++) {
-                                            row = ChatTimestamp.rowFromArg(chain.getArg(i));
-                                        }
-                                    }
-                                    if (row != null) ChatTimestamp.update(row);
-                                }
-                                return result;
-                            });
-                    binds++;
-                } catch (Throwable error) {
-                    failure("exact time adapter method hook skipped: " + candidate, error);
-                }
+            // Use the renderer method already resolved by the exact WeChat version
+            // profile, rather than guessing an obfuscated adapter class/method.
+            ReflectionCache cache = reflection;
+            if (cache == null || cache.rendererMethod == null) {
+                throw new IllegalStateException("version-specific chat renderer is unavailable");
             }
-
-            try {
-                Method getView = adapterClass.getDeclaredMethod(
-                        "getView", int.class, View.class, android.view.ViewGroup.class);
-                getView.setAccessible(true);
-                hook(getView)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .setId("wechatplus.exact-time.list-bind")
-                        .intercept(chain -> {
-                            boolean main = Looper.myLooper() == Looper.getMainLooper();
-                            Object old = chain.getArg(1);
-                            if (main && old instanceof View && ChatTimestamp.isRow((View) old)) {
-                                ChatTimestamp.restore((View) old);
+            Method renderer = cache.rendererMethod;
+            renderer.setAccessible(true);
+            hook(renderer)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.exact-time.message-renderer")
+                    .intercept(chain -> {
+                        boolean main = Looper.myLooper() == Looper.getMainLooper();
+                        View row = null;
+                        int count = renderer.getParameterCount();
+                        if (main) {
+                            for (int i = 0; i < count && row == null; i++) {
+                                row = ChatTimestamp.rowFromArg(chain.getArg(i));
                             }
-                            Object result = chain.proceed();
-                            if (main && result instanceof View
-                                    && ChatTimestamp.isRow((View) result)) {
-                                ChatTimestamp.update((View) result);
+                            if (row != null) ChatTimestamp.restore(row);
+                        }
+                        Object result = chain.proceed();
+                        if (main) {
+                            if (result instanceof View && ChatTimestamp.isRow((View) result)) {
+                                row = (View) result;
                             }
-                            return result;
-                        });
-                binds++;
-            } catch (NoSuchMethodException ignored) {
-                info("exact time ListView adapter path not present");
-            }
+                            if (row == null) {
+                                for (int i = 0; i < count && row == null; i++) {
+                                    row = ChatTimestamp.rowFromArg(chain.getArg(i));
+                                }
+                            }
+                            if (row != null) ChatTimestamp.update(row);
+                        }
+                        return result;
+                    });
 
-            info("exact message time hooks installed; adapter=" + adapterClass.getName()
-                    + " bindHooks=" + binds + " seconds=" + seconds
-                    + " (device verification pending)");
-            if (binds == 0) {
-                failure("exact message time: no supported adapter bind methods found", null);
-            }
+            info("exact message time renderer hook installed: "
+                    + renderer.getDeclaringClass().getName() + "#" + renderer.getName()
+                    + " parameters=" + renderer.getParameterCount()
+                    + " seconds=" + seconds + " (device verification pending)");
         } catch (Throwable error) {
             failure("exact message time hook unavailable; existing hooks preserved", error);
         }
