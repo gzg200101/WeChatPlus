@@ -40,7 +40,7 @@ public final class WeChatPlusApp extends Application implements XposedServiceHel
     }
 
     public static void setRemoteBoolean(Context context, String key, boolean value) {
-        context.getSharedPreferences(GROUP, MODE_PRIVATE).edit().putBoolean(key, value).apply();
+        context.getSharedPreferences(GROUP, Context.MODE_PRIVATE).edit().putBoolean(key, value).apply();
         XposedService service = xposedService;
         if (service == null) return;
         try {
