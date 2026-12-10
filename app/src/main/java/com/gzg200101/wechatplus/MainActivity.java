@@ -258,7 +258,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "请先输入或粘贴文字", Toast.LENGTH_SHORT).show();
                 return;
             }
-            String[] lines = value.replace("\\r\\n", "\\n").replace('\\r', '\\n').split("\\n", -1);
+            String[] lines = value.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
             StringBuilder filtered = new StringBuilder();
             int removed = 0;
             boolean first = true;
@@ -267,7 +267,7 @@ public class MainActivity extends Activity {
                     removed++;
                     continue;
                 }
-                if (!first) filtered.append('\\n');
+                if (!first) filtered.append('\n');
                 filtered.append(line);
                 first = false;
             }
