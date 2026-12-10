@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -148,6 +150,28 @@ public class MainActivity extends Activity {
         input.setHint("在这里粘贴消息文字或链接…");
         page.addView(input, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(150)));
+
+        TextView countInfo = text("字数：0    行数：0", 12);
+        countInfo.setTextColor(0xFF777777);
+        LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        countParams.topMargin = dp(4);
+        countParams.bottomMargin = dp(8);
+        page.addView(countInfo, countParams);
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                int characters = Character.codePointCount(s, 0, s.length());
+                int lines = s.length() == 0 ? 0 : s.toString().split("\\n", -1).length;
+                countInfo.setText("字数：" + characters + "    行数：" + lines);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
 
         addButton("粘贴剪贴板内容", () -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
