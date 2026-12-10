@@ -5,6 +5,8 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Binder;
+import android.content.pm.PackageManager;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -16,8 +18,9 @@ public final class RecallRecordProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle result = new Bundle();
-        if (getContext() == null) {
+        if (getContext() == null || !isWeChatCaller()) {
             result.putBoolean("saved", false);
+            result.putString("error", "unauthorized_caller");
             return result;
         }
         if ("get_time_settings".equals(method)) {
@@ -67,6 +70,17 @@ public final class RecallRecordProvider extends ContentProvider {
         LocalLog.append(getContext(), record);
         result.putBoolean("saved", true);
         return result;
+    }
+
+    private boolean isWeChatCaller() {
+        if (getContext() == null) return false;
+        int uid = Binder.getCallingUid();
+        String[] packages = getContext().getPackageManager().getPackagesForUid(uid);
+        if (packages == null) return false;
+        for (String name : packages) {
+            if ("com.tencent.mm".equals(name)) return true;
+        }
+        return false;
     }
 
     private static String safe(String value) { return value == null ? "" : value; }
