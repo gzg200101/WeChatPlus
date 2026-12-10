@@ -23,6 +23,7 @@ public final class CompanionBridgeService extends Service {
 
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override public void handleMessage(Message message) {
+            if (!isWeChatCaller(message.sendingUid)) return;
             Bundle data = message.getData();
             if (message.what == MSG_GET_TIME_SETTINGS) {
                 SharedPreferences prefs = getSharedPreferences("wechatplus_settings", MODE_PRIVATE);
@@ -46,6 +47,16 @@ public final class CompanionBridgeService extends Service {
             super.handleMessage(message);
         }
     });
+
+    private boolean isWeChatCaller(int uid) {
+        if (uid <= 0) return false;
+        String[] packages = getPackageManager().getPackagesForUid(uid);
+        if (packages == null) return false;
+        for (String name : packages) {
+            if ("com.tencent.mm".equals(name)) return true;
+        }
+        return false;
+    }
 
     @Override public IBinder onBind(Intent intent) {
         return messenger.getBinder();
