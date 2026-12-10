@@ -605,15 +605,10 @@ public final class WeChatAntiRecall extends XposedModule {
             data.putInt("message_type", recall.originalType);
             data.putLong("create_time", recall.createTime);
             data.putString("content", recall.originalContent);
-            Messenger bridge = companionMessenger;
-            if (bridge == null) {
-                info("local recall record queued until companion bridge is connected");
-                return;
-            }
-            Message request = Message.obtain(null, MSG_APPEND_RECALL);
-            request.setData(data);
-            bridge.send(request);
-            info("local recall record sent through companion bridge");
+            Bundle result = context.getContentResolver().call(
+                    COMPANION_URI, "append_recall", null, data);
+            boolean saved = result != null && result.getBoolean("saved", false);
+            info("local recall record provider result: saved=" + saved);
         } catch (Throwable error) {
             failure("local recall record forwarding failed", error);
         }
