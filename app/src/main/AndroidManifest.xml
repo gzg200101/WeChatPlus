@@ -7,6 +7,10 @@
         android:allowBackup="false"
         android:label="WeChatPlus"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <provider
+            android:name=".RecallRecordProvider"
+            android:authorities="com.gzg200101.wechatplus.records"
+            android:exported="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
