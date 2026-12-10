@@ -1,6 +1,7 @@
 package io.github.yylsping.wechatantirecall;
 
 import android.app.Application;
+import android.app.Activity;
 import com.gzg200101.wechatplus.ChatTimestamp;
 import android.content.Context;
 import android.content.ContentValues;
@@ -20,6 +21,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.TextView;
 
 import java.lang.reflect.Constructor;
@@ -28,6 +30,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.LinkedHashMap;
+import java.util.Collections;
+import java.util.WeakHashMap;
 import java.util.Map;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -156,6 +160,8 @@ public final class WeChatAntiRecall extends XposedModule {
 
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
+    private final Map<View, Boolean> timestampRoots = Collections.synchronizedMap(new WeakHashMap<>());
     private final BoundedSet<String> insertedMarkers = new BoundedSet<>(CACHE_LIMIT);
     private final BoundedMap<Long, LocatorTarget> markerTargets =
             new BoundedMap<>(CACHE_LIMIT);
@@ -547,97 +553,48 @@ public final class WeChatAntiRecall extends XposedModule {
                 info("exact message time disabled by user");
                 return;
             }
+            if (!timestampActivityHookInstalled.compareAndSet(false, true)) return;
 
-            // Use the renderer method already resolved by the exact WeChat version
-            // profile, rather than guessing an obfuscated adapter class/method.
-            ReflectionCache cache = reflection;
-            if (cache == null || cache.rendererMethod == null) {
-                throw new IllegalStateException("version-specific chat renderer is unavailable");
-            }
-            Method renderer = cache.rendererMethod;
-            renderer.setAccessible(true);
-            hook(renderer)
+            // Observe the actual visible chat hierarchy. The previously selected
+            // rendererMethod is the system-message renderer, not ordinary chat rows.
+            Method onResume = Activity.class.getDeclaredMethod("onResume");
+            onResume.setAccessible(true);
+            hook(onResume)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("wechatplus.exact-time.message-renderer")
+                    .setId("wechatplus.exact-time.activity-layout-observer")
                     .intercept(chain -> {
-                        boolean main = Looper.myLooper() == Looper.getMainLooper();
-                        View row = null;
-                        int count = renderer.getParameterCount();
-                        if (main) {
-                            for (int i = 0; i < count && row == null; i++) {
-                                row = ChatTimestamp.rowFromArg(chain.getArg(i));
-                            }
-                            if (row != null) ChatTimestamp.restore(row);
-                        }
                         Object result = chain.proceed();
-                        if (main) {
-                            if (result instanceof View && ChatTimestamp.isRow((View) result)) {
-                                row = (View) result;
-                            }
-                            if (row == null) {
-                                for (int i = 0; i < count && row == null; i++) {
-                                    row = ChatTimestamp.rowFromArg(chain.getArg(i));
+                        try {
+                            Activity activity = (Activity) chain.getThisObject();
+                            if (Looper.myLooper() == Looper.getMainLooper()
+                                    && activity != null && activity.getWindow() != null) {
+                                View decor = activity.getWindow().getDecorView();
+                                if (decor != null) {
+                                    boolean attach;
+                                    synchronized (timestampRoots) {
+                                        attach = !timestampRoots.containsKey(decor);
+                                        if (attach) timestampRoots.put(decor, Boolean.TRUE);
+                                    }
+                                    if (attach) {
+                                        ViewTreeObserver observer = decor.getViewTreeObserver();
+                                        if (observer.isAlive()) {
+                                            observer.addOnGlobalLayoutListener(
+                                                    () -> ChatTimestamp.updateVisibleRows(decor));
+                                        }
+                                    }
+                                    ChatTimestamp.updateVisibleRows(decor);
                                 }
                             }
-                            if (row != null) ChatTimestamp.update(row);
+                        } catch (Throwable observerError) {
+                            failure("exact time activity hierarchy observer failed", observerError);
                         }
                         return result;
                     });
-
-            info("exact message time renderer hook installed: "
-                    + renderer.getDeclaringClass().getName() + "#" + renderer.getName()
-                    + " parameters=" + renderer.getParameterCount()
-                    + " seconds=" + seconds + " (device verification pending)");
-
-            // Secondary path for ordinary chat rows: observe adapter binding methods.
-            // The adapter path is optional; the version-resolved renderer hook above
-            // remains installed even if this obfuscated class is absent.
-            try {
-                Class<?> adapterClass = Class.forName(
-                        "com.tencent.mm.ui.chatting.adapter.k", false, loader);
-                int adapterHooks = 0;
-                for (Method candidate : adapterClass.getDeclaredMethods()) {
-                    if (!candidate.getName().equals("D0")
-                            || Modifier.isStatic(candidate.getModifiers())
-                            || Modifier.isAbstract(candidate.getModifiers())
-                            || candidate.isSynthetic()) continue;
-                    candidate.setAccessible(true);
-                    final int argumentCount = candidate.getParameterCount();
-                    hook(candidate)
-                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .setId("wechatplus.exact-time.adapter-bind-" + adapterHooks)
-                            .intercept(chain -> {
-                                boolean main = Looper.myLooper() == Looper.getMainLooper();
-                                View row = null;
-                                if (main) {
-                                    for (int i = 0; i < argumentCount && row == null; i++) {
-                                        row = ChatTimestamp.rowFromArg(chain.getArg(i));
-                                    }
-                                    if (row != null) ChatTimestamp.restore(row);
-                                }
-                                Object result = chain.proceed();
-                                if (main) {
-                                    if (result instanceof View && ChatTimestamp.isRow((View) result)) {
-                                        row = (View) result;
-                                    }
-                                    if (row == null) {
-                                        for (int i = 0; i < argumentCount && row == null; i++) {
-                                            row = ChatTimestamp.rowFromArg(chain.getArg(i));
-                                        }
-                                    }
-                                    if (row != null) ChatTimestamp.update(row);
-                                }
-                                return result;
-                            });
-                    adapterHooks++;
-                }
-                info("exact time adapter hooks installed=" + adapterHooks
-                        + " adapter=" + adapterClass.getName());
-            } catch (Throwable adapterError) {
-                failure("exact time optional adapter hook unavailable", adapterError);
-            }
+            info("exact message time hierarchy observer installed; seconds=" + seconds
+                    + " (device verification pending)");
         } catch (Throwable error) {
-            failure("exact message time hook unavailable; existing hooks preserved", error);
+            timestampActivityHookInstalled.set(false);
+            failure("exact message time hierarchy observer unavailable", error);
         }
     }
 
