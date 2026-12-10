@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
 
         addSwitch("文字消息防撤回", "text_recall");
         addSwitch("图片消息防撤回", "image_recall");
+        addSwitch("朋友圈防撤回（含【已删除】标记）", "moments_recall");
         addSwitch("显示消息精确时间（聊天头像旁）", "exact_time");
         addSwitch("时间显示到秒", "time_seconds");
         addSwitch("记录撤回消息", "recall_log");
