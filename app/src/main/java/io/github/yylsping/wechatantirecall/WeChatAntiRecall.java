@@ -3,7 +3,12 @@ package io.github.yylsping.wechatantirecall;
 import android.app.Application;
 import com.gzg200101.wechatplus.ChatTimestamp;
 import android.content.Context;
-import android.net.Uri;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.os.IBinder;
+import android.os.Messenger;
+import android.os.Message;
 import android.os.Bundle;
 import android.content.pm.PackageInfo;
 import android.os.Build;
@@ -158,6 +163,11 @@ public final class WeChatAntiRecall extends XposedModule {
 
     private volatile boolean mainProcess;
     private volatile Context hostContext;
+    private volatile Messenger companionMessenger;
+    private final AtomicBoolean companionBindStarted = new AtomicBoolean(false);
+    private static final int MSG_GET_TIME_SETTINGS = 1;
+    private static final int MSG_TIME_SETTINGS = 2;
+    private static final int MSG_APPEND_RECALL = 3;
     private volatile ReflectionCache reflection;
 
     @Override
@@ -228,18 +238,63 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     /**
-     * Optional per-message timestamp display for the exact 8.0.80 chat row mapping.
-     * Settings are read from the companion app provider at WeChat startup.
+     * Connect to the companion app through an explicit exported service.
+     * This avoids ContentProvider authority discovery being filtered by Android package visibility.
      */
     private void hookChatTimestamp(ClassLoader loader) {
-        try {
-            Context context = hostContext;
-            if (context == null) return;
-            Bundle settings = context.getContentResolver().call(
-                    Uri.parse("content://com.gzg200101.wechatplus.records"),
-                    "get_time_settings", null, null);
+        Context context = hostContext;
+        if (context == null || !companionBindStarted.compareAndSet(false, true)) return;
+
+        Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), message -> {
+            if (message.what != MSG_TIME_SETTINGS) return false;
+            Bundle settings = message.getData();
             boolean enabled = settings != null && settings.getBoolean("exact_time", false);
             boolean seconds = settings == null || settings.getBoolean("time_seconds", true);
+            installChatTimestampHooks(loader, enabled, seconds);
+            return true;
+        }));
+
+        Intent intent = new Intent().setComponent(new ComponentName(
+                "com.gzg200101.wechatplus",
+                "com.gzg200101.wechatplus.CompanionBridgeService"));
+        try {
+            boolean bound = context.bindService(intent, new ServiceConnection() {
+                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+                    companionMessenger = new Messenger(binder);
+                    try {
+                        Message request = Message.obtain(null, MSG_GET_TIME_SETTINGS);
+                        request.replyTo = replies;
+                        companionMessenger.send(request);
+                        info("companion bridge connected; requesting timestamp settings");
+                    } catch (Throwable error) {
+                        failure("companion bridge settings request failed", error);
+                    }
+                }
+
+                @Override public void onServiceDisconnected(ComponentName name) {
+                    companionMessenger = null;
+                }
+
+                @Override public void onBindingDied(ComponentName name) {
+                    companionMessenger = null;
+                    failure("companion bridge binding died", null);
+                }
+
+                @Override public void onNullBinding(ComponentName name) {
+                    companionMessenger = null;
+                    failure("companion bridge returned a null binding", null);
+                }
+            }, Context.BIND_AUTO_CREATE);
+            if (!bound) {
+                failure("companion bridge bindService returned false", null);
+            }
+        } catch (Throwable error) {
+            failure("companion bridge unavailable; existing hooks preserved", error);
+        }
+    }
+
+    private void installChatTimestampHooks(ClassLoader loader, boolean enabled, boolean seconds) {
+        try {
             ChatTimestamp.configure(enabled, seconds);
             if (!enabled) {
                 info("exact message time disabled by user");
@@ -256,7 +311,6 @@ public final class WeChatAntiRecall extends XposedModule {
                     "com.tencent.mm.ui.chatting.adapter.k", false, loader);
             int binds = 0;
 
-            // RecyclerView adapter path used by the Play 8.0.80 build.
             for (Method candidate : adapterClass.getDeclaredMethods()) {
                 if (!candidate.getName().equals("D0")
                         || Modifier.isStatic(candidate.getModifiers())
@@ -297,7 +351,6 @@ public final class WeChatAntiRecall extends XposedModule {
                 }
             }
 
-            // ListView adapter path used by the domestic 8.0.80 build.
             try {
                 Method getView = adapterClass.getDeclaredMethod(
                         "getView", int.class, View.class, android.view.ViewGroup.class);
@@ -338,15 +391,16 @@ public final class WeChatAntiRecall extends XposedModule {
                         .setId("wechatplus.exact-time.measure")
                         .intercept(chain -> {
                             Object target = chain.getThisObject();
+                            Object result = chain.proceed();
                             if (target instanceof View
                                     && Looper.myLooper() == Looper.getMainLooper()) {
                                 ChatTimestamp.update((View) target);
                             }
-                            return chain.proceed();
+                            return result;
                         });
             }
-            info("exact message time hook installed; bindHooks=" + binds
-                    + " seconds=" + seconds + " (device verification pending)");
+            info("exact message time hooks installed after bridge settings; bindHooks="
+                    + binds + " seconds=" + seconds + " (device verification pending)");
         } catch (Throwable error) {
             failure("exact message time hook unavailable; existing hooks preserved", error);
         }
@@ -576,10 +630,15 @@ public final class WeChatAntiRecall extends XposedModule {
             data.putInt("message_type", recall.originalType);
             data.putLong("create_time", recall.createTime);
             data.putString("content", recall.originalContent);
-            context.getContentResolver().call(
-                    Uri.parse("content://com.gzg200101.wechatplus.records"),
-                    "append_recall", null, data);
-            info("local recall record forwarded to WeChatPlus");
+            Messenger bridge = companionMessenger;
+            if (bridge == null) {
+                info("local recall record queued until companion bridge is connected");
+                return;
+            }
+            Message request = Message.obtain(null, MSG_APPEND_RECALL);
+            request.setData(data);
+            bridge.send(request);
+            info("local recall record sent through companion bridge");
         } catch (Throwable error) {
             failure("local recall record forwarding failed", error);
         }
