@@ -1,6 +1,7 @@
 package io.github.yylsping.wechatantirecall;
 
 import android.app.Application;
+import com.gzg200101.wechatplus.ChatTimestamp;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
