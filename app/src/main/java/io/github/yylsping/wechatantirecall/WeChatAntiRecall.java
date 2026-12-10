@@ -166,6 +166,8 @@ public final class WeChatAntiRecall extends XposedModule {
     private volatile Context hostContext;
     private volatile Messenger companionMessenger;
     private final AtomicBoolean companionBindStarted = new AtomicBoolean(false);
+    private final java.util.concurrent.ConcurrentLinkedQueue<Bundle> pendingRecallRecords =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
     private static final int MSG_GET_TIME_SETTINGS = 1;
     private static final int MSG_TIME_SETTINGS = 2;
     private static final int MSG_APPEND_RECALL = 3;
@@ -239,32 +241,71 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     /**
-     * Read companion settings through the exported ContentProvider.
-     * This avoids resolving/binding an exported service from the WeChat process.
+     * Bind to the companion by explicit component. Explicit binding avoids
+     * ContentProvider authority discovery being filtered by WeChat package visibility.
      */
-    private static final android.net.Uri COMPANION_URI =
-            android.net.Uri.parse("content://com.gzg200101.wechatplus.records");
-
     private void hookChatTimestamp(ClassLoader loader) {
         Context context = hostContext;
         if (context == null || !companionBindStarted.compareAndSet(false, true)) return;
         try {
-            info("companion provider request: callerPackage=" + context.getPackageName()
-                    + " uid=" + Process.myUid()
-                    + " uri=" + COMPANION_URI);
-            Bundle settings = context.getContentResolver().call(
-                    COMPANION_URI, "get_time_settings", null, null);
-            if (settings == null) {
-                failure("companion provider returned null settings", null);
-                return;
-            }
-            boolean enabled = settings.getBoolean("exact_time", false);
-            boolean seconds = settings.getBoolean("time_seconds", true);
-            info("companion provider settings received: exact_time=" + enabled
-                    + " time_seconds=" + seconds);
-            installChatTimestampHooks(loader, enabled, seconds);
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName(
+                    "com.gzg200101.wechatplus",
+                    "com.gzg200101.wechatplus.CompanionBridgeService"));
+            info("companion bridge bind request: callerPackage=" + context.getPackageName()
+                    + " uid=" + Process.myUid() + " component=" + intent.getComponent());
+            ServiceConnection connection = new ServiceConnection() {
+                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+                    Messenger service = new Messenger(binder);
+                    companionMessenger = service;
+                    info("companion bridge connected: " + name);
+                    Messenger reply = new Messenger(new Handler(Looper.getMainLooper()) {
+                        @Override public void handleMessage(Message message) {
+                            if (message.what != MSG_TIME_SETTINGS) return;
+                            Bundle settings = message.getData();
+                            boolean enabled = settings.getBoolean("exact_time", false);
+                            boolean seconds = settings.getBoolean("time_seconds", true);
+                            info("companion bridge settings received: exact_time=" + enabled
+                                    + " time_seconds=" + seconds);
+                            installChatTimestampHooks(loader, enabled, seconds);
+                        }
+                    });
+                    try {
+                        Message request = Message.obtain(null, MSG_GET_TIME_SETTINGS);
+                        request.replyTo = reply;
+                        service.send(request);
+                        Bundle pending;
+                        while ((pending = pendingRecallRecords.poll()) != null) {
+                            Message record = Message.obtain(null, MSG_APPEND_RECALL);
+                            record.setData(pending);
+                            service.send(record);
+                        }
+                    } catch (Throwable error) {
+                        failure("companion bridge request failed", error);
+                    }
+                }
+
+                @Override public void onServiceDisconnected(ComponentName name) {
+                    companionMessenger = null;
+                    info("companion bridge disconnected: " + name);
+                }
+
+                @Override public void onBindingDied(ComponentName name) {
+                    companionMessenger = null;
+                    failure("companion bridge binding died: " + name, null);
+                }
+
+                @Override public void onNullBinding(ComponentName name) {
+                    companionMessenger = null;
+                    failure("companion bridge returned null binding: " + name, null);
+                }
+            };
+            boolean bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE);
+            info("companion bridge bindService returned " + bound);
+            if (!bound) companionBindStarted.set(false);
         } catch (Throwable error) {
-            failure("companion provider settings request failed", error);
+            companionBindStarted.set(false);
+            failure("companion bridge bind failed", error);
         }
     }
 
@@ -595,21 +636,27 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     private void appendRecallRecord(RecallContext recall) {
-        Context context = hostContext;
-        if (context == null) return;
+        if (hostContext == null) return;
+        Bundle data = new Bundle();
+        data.putString("talker", recall.talker);
+        data.putLong("server_id", recall.serverId);
+        data.putLong("local_id", recall.localId);
+        data.putInt("message_type", recall.originalType);
+        data.putLong("create_time", recall.createTime);
+        data.putString("content", recall.originalContent);
+        Messenger service = companionMessenger;
+        if (service == null) {
+            pendingRecallRecords.offer(data);
+            info("local recall record queued until companion bridge connects");
+            return;
+        }
         try {
-            Bundle data = new Bundle();
-            data.putString("talker", recall.talker);
-            data.putLong("server_id", recall.serverId);
-            data.putLong("local_id", recall.localId);
-            data.putInt("message_type", recall.originalType);
-            data.putLong("create_time", recall.createTime);
-            data.putString("content", recall.originalContent);
-            Bundle result = context.getContentResolver().call(
-                    COMPANION_URI, "append_recall", null, data);
-            boolean saved = result != null && result.getBoolean("saved", false);
-            info("local recall record provider result: saved=" + saved);
+            Message message = Message.obtain(null, MSG_APPEND_RECALL);
+            message.setData(data);
+            service.send(message);
+            info("local recall record forwarded through companion bridge");
         } catch (Throwable error) {
+            pendingRecallRecords.offer(data);
             failure("local recall record forwarding failed", error);
         }
     }
