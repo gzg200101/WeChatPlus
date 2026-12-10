@@ -7,10 +7,7 @@ import android.content.Context;
 import android.content.ContentValues;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.ServiceConnection;
-import android.os.IBinder;
-import android.os.Messenger;
-import android.os.Message;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.content.pm.PackageInfo;
 import android.os.Build;
@@ -177,26 +174,17 @@ public final class WeChatAntiRecall extends XposedModule {
     private volatile boolean momentsAdsEnabled = false;
     private volatile Context hostContext;
     private volatile Messenger companionMessenger;
-    private final AtomicBoolean companionBindStarted = new AtomicBoolean(false);
     private final java.util.concurrent.ConcurrentLinkedQueue<Bundle> pendingRecallRecords =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
-    private static final int MSG_GET_TIME_SETTINGS = 1;
-    private static final int MSG_TIME_SETTINGS = 2;
     private static final int MSG_APPEND_RECALL = 3;
     private volatile ReflectionCache reflection;
     private volatile ClassLoader timestampClassLoader;
-    private final Messenger settingsReplyMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
-        @Override public void handleMessage(Message message) {
-            if (message.what != MSG_TIME_SETTINGS) return;
-            Bundle settings = message.getData();
-            boolean enabled = settings.getBoolean("exact_time", false);
-            boolean seconds = settings.getBoolean("time_seconds", true);
-            moduleEnabled = settings.getBoolean("module_enabled", true);
-            info("exact time settings received through explicit companion service: module_enabled="
-                    + moduleEnabled + " exact_time=" + enabled + " time_seconds=" + seconds);
-            installChatTimestampHooks(timestampClassLoader, enabled && moduleEnabled, seconds);
-        }
-    });
+    private volatile SharedPreferences remoteTimeSettings;
+    private final SharedPreferences.OnSharedPreferenceChangeListener timeSettingsListener =
+            (preferences, key) -> {
+                if (key == null || "exact_time".equals(key) || "time_seconds".equals(key)
+                        || "module_enabled".equals(key)) applyRemoteTimeSettings();
+            };
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -481,76 +469,39 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     /**
-     * Bind to the companion by explicit component. Explicit binding avoids
-     * ContentProvider authority discovery being filtered by WeChat package visibility.
+     * Read live settings from LSPosed Remote Preferences. This avoids Android
+     * cross-package provider/service resolution inside the WeChat sandbox.
      */
     private void hookChatTimestamp(ClassLoader loader) {
-        Context context = hostContext;
-        if (context == null) {
+        if (hostContext == null) {
             failure("exact time settings unavailable: WeChat context is null", null);
             return;
         }
-
-        // Android package-visibility filtering can make ContentResolver.call report
-        // "Unknown authority" even when the companion app declares the provider.
-        // Use the already-exported explicit Messenger service for settings instead.
         timestampClassLoader = loader;
-
-        // Keep Messenger only for the optional recall log queue.
-        if (!companionBindStarted.compareAndSet(false, true)) return;
         try {
-            Intent intent = new Intent();
-            intent.setComponent(new ComponentName(
-                    "com.gzg200101.wechatplus",
-                    "com.gzg200101.wechatplus.CompanionBridgeService"));
-            ServiceConnection connection = new ServiceConnection() {
-                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    companionMessenger = new Messenger(binder);
-                    info("companion bridge connected: " + name);
-                    try {
-                        Message request = Message.obtain(null, MSG_GET_TIME_SETTINGS);
-                        request.replyTo = settingsReplyMessenger;
-                        companionMessenger.send(request);
-                        info("requested exact time settings through companion Messenger");
-                    } catch (Throwable error) {
-                        failure("exact time settings Messenger request failed", error);
-                    }
-                    try {
-                        Bundle pending;
-                        while ((pending = pendingRecallRecords.poll()) != null) {
-                            Message record = Message.obtain(null, MSG_APPEND_RECALL);
-                            record.setData(pending);
-                            companionMessenger.send(record);
-                        }
-                    } catch (Throwable error) {
-                        failure("companion bridge recall queue flush failed", error);
-                    }
-                }
-
-                @Override public void onServiceDisconnected(ComponentName name) {
-                    companionMessenger = null;
-                    info("companion bridge disconnected: " + name);
-                }
-
-                @Override public void onBindingDied(ComponentName name) {
-                    companionMessenger = null;
-                    companionBindStarted.set(false);
-                    failure("companion bridge binding died: " + name, null);
-                }
-
-                @Override public void onNullBinding(ComponentName name) {
-                    companionMessenger = null;
-                    companionBindStarted.set(false);
-                    failure("companion bridge returned null binding: " + name, null);
-                }
-            };
-            boolean bound = context.bindService(intent, connection, Context.BIND_AUTO_CREATE);
-            info("companion bridge recall-only bindService returned " + bound);
-            if (!bound) companionBindStarted.set(false);
+            if ((getFrameworkProperties() & XposedInterface.PROP_CAP_REMOTE) == 0) {
+                failure("LSPosed remote preferences capability is unavailable", null);
+                return;
+            }
+            SharedPreferences preferences = getRemotePreferences("wechatplus_settings");
+            remoteTimeSettings = preferences;
+            preferences.registerOnSharedPreferenceChangeListener(timeSettingsListener);
+            applyRemoteTimeSettings();
+            info("exact time settings connected through LSPosed Remote Preferences");
         } catch (Throwable error) {
-            companionBindStarted.set(false);
-            failure("companion bridge recall-only bind failed", error);
+            failure("failed to read LSPosed Remote Preferences", error);
         }
+    }
+
+    private void applyRemoteTimeSettings() {
+        SharedPreferences preferences = remoteTimeSettings;
+        if (preferences == null) return;
+        boolean enabled = preferences.getBoolean("exact_time", false);
+        boolean seconds = preferences.getBoolean("time_seconds", true);
+        moduleEnabled = preferences.getBoolean("module_enabled", true);
+        info("exact time settings received through LSPosed Remote Preferences: module_enabled="
+                + moduleEnabled + " exact_time=" + enabled + " time_seconds=" + seconds);
+        installChatTimestampHooks(timestampClassLoader, enabled && moduleEnabled, seconds);
     }
 
     private void installChatTimestampHooks(ClassLoader loader, boolean enabled, boolean seconds) {
