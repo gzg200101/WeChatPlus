@@ -249,6 +249,7 @@ public final class WeChatAntiRecall extends XposedModule {
             hookSnsAntiRecall(loader);
             hookMomentsAds(loader);
             hookChatTimestamp(loader);
+            installGroupDatabaseObserver(loader);
             this.info("hooks installed at Application.attach for WeChat "
                     + spec.versionName + " (" + spec.versionCode
                     + "): recall path + native locator");
@@ -348,6 +349,82 @@ public final class WeChatAntiRecall extends XposedModule {
         } catch (Throwable error) {
             failure("Moments ad filter hook failed", error);
         }
+    }
+
+    /**
+     * Passive schema probe for group membership changes.
+     * Observes successful writes to chatroom and logs column names only.
+     * It never changes database arguments, results, or stored user data.
+     */
+    private void installGroupDatabaseObserver(ClassLoader loader) {
+        String[] databaseClasses = {
+                "com.tencent.wcdb.database.SQLiteDatabase",
+                "com.tencent.wcdb.compat.SQLiteDatabase",
+                "android.database.sqlite.SQLiteDatabase"
+        };
+        int installed = 0;
+        for (String className : databaseClasses) {
+            try {
+                Class<?> databaseClass = Class.forName(className, false, loader);
+                for (Method candidate : databaseClass.getDeclaredMethods()) {
+                    String operation = candidate.getName();
+                    if (!("insert".equals(operation) || "insertOrThrow".equals(operation)
+                            || "replace".equals(operation) || "replaceOrThrow".equals(operation)
+                            || "update".equals(operation) || "updateWithOnConflict".equals(operation)
+                            || "delete".equals(operation))) continue;
+                    boolean hasString = false;
+                    boolean hasValues = false;
+                    for (Class<?> parameter : candidate.getParameterTypes()) {
+                        if (parameter == String.class) hasString = true;
+                        if (ContentValues.class.isAssignableFrom(parameter)) hasValues = true;
+                    }
+                    if (!hasString || (!"delete".equals(operation) && !hasValues)) continue;
+                    try {
+                        candidate.setAccessible(true);
+                        final String hookId = "wechatplus.group-monitor.db."
+                                + className.replace('.', '_') + "." + operation
+                                + "." + candidate.getParameterCount();
+                        hook(candidate)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .setId(hookId)
+                                .intercept(chain -> {
+                                    Object result = chain.proceed();
+                                    try {
+                                        Object[] args = new Object[candidate.getParameterCount()];
+                                        for (int i = 0; i < args.length; i++) args[i] = chain.getArg(i);
+                                        String table = null;
+                                        ContentValues values = null;
+                                        for (Object arg : args) {
+                                            if (table == null && arg instanceof String) table = (String) arg;
+                                            if (arg instanceof ContentValues) values = (ContentValues) arg;
+                                        }
+                                        long changed = result instanceof Number
+                                                ? ((Number) result).longValue() : 0L;
+                                        if ("chatroom".equalsIgnoreCase(table) && changed > 0L) {
+                                            String columns = values == null ? "(delete)"
+                                                    : values.keySet().toString();
+                                            info("group monitor database event: operation=" + operation
+                                                    + " columns=" + columns + " rows=" + changed
+                                                    + " class=" + className);
+                                        }
+                                    } catch (Throwable observerError) {
+                                        failure("group monitor database observation failed", observerError);
+                                    }
+                                    return result;
+                                });
+                        installed++;
+                    } catch (Throwable hookError) {
+                        failure("group monitor database method skipped: " + candidate, hookError);
+                    }
+                }
+            } catch (ClassNotFoundException ignored) {
+                info("group monitor database class unavailable: " + className);
+            } catch (Throwable error) {
+                failure("group monitor database observer failed: " + className, error);
+            }
+        }
+        info("group monitor passive database hooks installed=" + installed
+                + " (schema discovery only; no group messages are modified)");
     }
 
     private void preserveMomentDeletion(Object[] args) {
