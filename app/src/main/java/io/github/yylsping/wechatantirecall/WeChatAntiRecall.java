@@ -266,7 +266,7 @@ public final class WeChatAntiRecall extends XposedModule {
                     candidate.setAccessible(true);
                     hook(candidate)
                             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .setId("wechatplus.exact-time.recycler-bind")
+                            .setId("wechatplus.exact-time.recycler-bind-" + binds)
                             .intercept(chain -> {
                                 boolean main = Looper.myLooper() == Looper.getMainLooper();
                                 View row = null;
