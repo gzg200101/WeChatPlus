@@ -27,7 +27,7 @@ import java.lang.ref.WeakReference;
  * small local-time label below the message avatar for rows with an unambiguous message tag.
  */
 public final class ChatTimestamp {
-    private static final String ROW_CLASS = "com.tencent.mm.ui.chatting.viewitems.kh";
+    private static final String AVATAR_CLASS = "com.tencent.mm.ui.chatting.view.ChattingAvatarImageView";
     private static final String MESSAGE_CLASS = "com.tencent.mm.storage.f9";
     private static final String WRAPPER_PREFIX = "com.tencent.mm.ui.chatting.viewitems.";
     private static volatile boolean enabled;
@@ -43,9 +43,20 @@ public final class ChatTimestamp {
     }
 
     public static boolean isRow(View view) {
-        if (view == null || !ROW_CLASS.equals(view.getClass().getName())) return false;
-        int id = view.getId();
-        return id == 0x7f0a0ffa || id == 0x7f0a0ff1;
+        return view instanceof ViewGroup && findAvatar(view) != null;
+    }
+
+    private static View findAvatar(View root) {
+        if (root == null) return null;
+        if (AVATAR_CLASS.equals(root.getClass().getName())) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findAvatar(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     public static View rowFromArg(Object value) {
@@ -83,7 +94,9 @@ public final class ChatTimestamp {
         if (!enabled) { restore(row); return; }
         try {
             apply(row);
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            android.util.Log.e("WeChatAntiRecall", "exact time row update failed: "
+                    + row.getClass().getName() + " id=" + row.getId(), error);
             restore(row);
         }
     }
@@ -97,27 +110,44 @@ public final class ChatTimestamp {
 
         Object holder = row.getTag();
         View content = row.findViewById(contentId);
+        if (content == null) content = row;
         Object avatarObject = field(holder, "avatarIV");
         View avatar = avatarObject instanceof View ? (View) avatarObject : row.findViewById(avatarId);
+        if (avatar == null || !AVATAR_CLASS.equals(avatar.getClass().getName())) {
+            avatar = findAvatar(row);
+        }
         Object timeObject = field(holder, "timeTV");
         TextView nativeTime = timeObject instanceof TextView ? (TextView) timeObject : null;
         if (nativeTime == null) {
             View found = row.findViewById(timeId);
             if (found instanceof TextView) nativeTime = (TextView) found;
         }
-        if (content == null || avatar == null || nativeTime == null
+        if (content == null || avatar == null
                 || !belongs(content, row) || !belongs(avatar, content)
-                || avatar.getId() != avatarId || avatar.getId() == maskId
-                || !"com.tencent.mm.ui.chatting.view.ChattingAvatarImageView".equals(avatar.getClass().getName())
-                || !belongs(nativeTime, row)) {
+                || !AVATAR_CLASS.equals(avatar.getClass().getName())
+                || (nativeTime != null && !belongs(nativeTime, row))) {
+            android.util.Log.w("WeChatAntiRecall", "exact time views not resolved: row="
+                    + row.getClass().getName() + " id=" + row.getId()
+                    + " content=" + (content != null) + " avatar=" + (avatar != null)
+                    + " nativeTime=" + (nativeTime != null));
             restore(row);
             return;
         }
 
         Object message = resolveMessage(row, content, avatarId, maskId);
-        if (message == null) { restore(row); return; }
+        if (message == null) {
+            android.util.Log.w("WeChatAntiRecall", "exact time message tag not resolved: row="
+                    + row.getClass().getName() + " id=" + row.getId());
+            restore(row);
+            return;
+        }
         Object rawTime = field(message, "field_createTime");
-        if (!(rawTime instanceof Long)) { restore(row); return; }
+        if (!(rawTime instanceof Long)) {
+            android.util.Log.w("WeChatAntiRecall", "exact time createTime field missing: "
+                    + message.getClass().getName());
+            restore(row);
+            return;
+        }
         long millis = (Long) rawTime;
         if (millis < 946684800000L || millis > 4102444800000L) { restore(row); return; }
 
@@ -138,8 +168,8 @@ public final class ChatTimestamp {
                 row.addOnLayoutChangeListener(LAYOUT);
             }
         }
-        int color = nativeTime.getCurrentTextColor();
-        state.label.update(label, Color.argb(180, Color.red(color), Color.green(color), Color.blue(color)));
+        int color = nativeTime != null ? nativeTime.getCurrentTextColor() : Color.GRAY;
+        state.label.update(label, Color.argb(210, Color.red(color), Color.green(color), Color.blue(color)));
         state.value = label;
         state.reserveAndDraw(row);
     }
