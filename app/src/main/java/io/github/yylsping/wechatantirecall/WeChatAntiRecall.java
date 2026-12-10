@@ -323,12 +323,14 @@ public final class WeChatAntiRecall extends XposedModule {
 
         values.remove("sourceType");
         values.remove("field_sourceType");
-        // Add the marker in one display field only. Updating both protobuf
-        // content and contentDesc can make WeChat render the label twice.
-        if (values.containsKey("contentDesc")) {
-            markMomentDescription(values, "contentDesc");
-        } else if (values.containsKey("field_contentDesc")) {
-            markMomentDescription(values, "field_contentDesc");
+        // The Moments text is stored in the protobuf content field.
+        // Mark only one content key: writing contentDesc as well can cause
+        // duplicate rendering, while contentDesc alone is not displayed by
+        // some WeChat 8.0.80 timeline rows.
+        if (values.containsKey("content")) {
+            markMomentContent(values, "content");
+        } else if (values.containsKey("field_content")) {
+            markMomentContent(values, "field_content");
         }
         info("Moments anti-recall intercepted local delete update; type=" + type);
     }
