@@ -239,82 +239,32 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     /**
-     * Connect to the companion app through an explicit exported service.
-     * This avoids ContentProvider authority discovery being filtered by Android package visibility.
+     * Read companion settings through the exported ContentProvider.
+     * This avoids resolving/binding an exported service from the WeChat process.
      */
+    private static final android.net.Uri COMPANION_URI =
+            android.net.Uri.parse("content://com.gzg200101.wechatplus.records");
+
     private void hookChatTimestamp(ClassLoader loader) {
         Context context = hostContext;
         if (context == null || !companionBindStarted.compareAndSet(false, true)) return;
-
-        Messenger replies = new Messenger(new Handler(Looper.getMainLooper(), message -> {
-            if (message.what != MSG_TIME_SETTINGS) return false;
-            Bundle settings = message.getData();
-            boolean enabled = settings != null && settings.getBoolean("exact_time", false);
-            boolean seconds = settings == null || settings.getBoolean("time_seconds", true);
-            installChatTimestampHooks(loader, enabled, seconds);
-            return true;
-        }));
-
-        ComponentName component = new ComponentName(
-                "com.gzg200101.wechatplus",
-                "com.gzg200101.wechatplus.CompanionBridgeService");
-        Intent intent = new Intent().setComponent(component);
         try {
-            info("companion bridge preflight: callerPackage=" + context.getPackageName()
-                    + " uid=" + Process.myUid() + " userId=" + (Process.myUid() / 100000)
-                    + " target=" + component.flattenToShortString());
-            try {
-                android.content.pm.ServiceInfo serviceInfo =
-                        context.getPackageManager().getServiceInfo(component, 0);
-                info("companion bridge serviceInfo: package=" + serviceInfo.packageName
-                        + " enabled=" + serviceInfo.enabled
-                        + " exported=" + serviceInfo.exported
-                        + " permission=" + serviceInfo.permission);
-            } catch (Throwable lookupError) {
-                failure("companion bridge getServiceInfo failed", lookupError);
+            info("companion provider request: callerPackage=" + context.getPackageName()
+                    + " uid=" + Process.myUid()
+                    + " uri=" + COMPANION_URI);
+            Bundle settings = context.getContentResolver().call(
+                    COMPANION_URI, "get_time_settings", null, null);
+            if (settings == null) {
+                failure("companion provider returned null settings", null);
+                return;
             }
-            try {
-                android.content.pm.ResolveInfo resolved =
-                        context.getPackageManager().resolveService(intent, 0);
-                info("companion bridge resolveService="
-                        + (resolved == null ? "null" :
-                        resolved.serviceInfo == null ? "serviceInfo-null" :
-                        resolved.serviceInfo.packageName + "/" + resolved.serviceInfo.name));
-            } catch (Throwable resolveError) {
-                failure("companion bridge resolveService failed", resolveError);
-            }
-            boolean bound = context.bindService(intent, new ServiceConnection() {
-                @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-                    companionMessenger = new Messenger(binder);
-                    try {
-                        Message request = Message.obtain(null, MSG_GET_TIME_SETTINGS);
-                        request.replyTo = replies;
-                        companionMessenger.send(request);
-                        info("companion bridge connected; requesting timestamp settings");
-                    } catch (Throwable error) {
-                        failure("companion bridge settings request failed", error);
-                    }
-                }
-
-                @Override public void onServiceDisconnected(ComponentName name) {
-                    companionMessenger = null;
-                }
-
-                @Override public void onBindingDied(ComponentName name) {
-                    companionMessenger = null;
-                    failure("companion bridge binding died", null);
-                }
-
-                @Override public void onNullBinding(ComponentName name) {
-                    companionMessenger = null;
-                    failure("companion bridge returned a null binding", null);
-                }
-            }, Context.BIND_AUTO_CREATE);
-            if (!bound) {
-                failure("companion bridge bindService returned false", null);
-            }
+            boolean enabled = settings.getBoolean("exact_time", false);
+            boolean seconds = settings.getBoolean("time_seconds", true);
+            info("companion provider settings received: exact_time=" + enabled
+                    + " time_seconds=" + seconds);
+            installChatTimestampHooks(loader, enabled, seconds);
         } catch (Throwable error) {
-            failure("companion bridge unavailable; existing hooks preserved", error);
+            failure("companion provider settings request failed", error);
         }
     }
 
