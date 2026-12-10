@@ -168,6 +168,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private volatile boolean textRecallEnabled = true;
     private volatile boolean imageRecallEnabled = true;
     private volatile boolean momentsRecallEnabled = true;
+    private volatile boolean momentsAdsEnabled = false;
     private volatile Context hostContext;
     private volatile Messenger companionMessenger;
     private final AtomicBoolean companionBindStarted = new AtomicBoolean(false);
@@ -237,6 +238,7 @@ public final class WeChatAntiRecall extends XposedModule {
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
             hookSnsAntiRecall(loader);
+            hookMomentsAds(loader);
             hookChatTimestamp(loader);
             this.info("hooks installed at Application.attach for WeChat "
                     + spec.versionName + " (" + spec.versionCode
@@ -304,6 +306,39 @@ public final class WeChatAntiRecall extends XposedModule {
         }
         info("Moments anti-recall hooks installed=" + installed
                 + " (WeChat 8.0.80 / 3202; device verification pending)");
+    }
+
+    /**
+     * Filter Moments ads by suppressing the dedicated ADInfo(String) parser.
+     * This independent experimental switch is disabled by default.
+     */
+    private void hookMomentsAds(ClassLoader loader) {
+        final String className = "com.tencent.mm.plugin.sns.storage.ADInfo";
+        try {
+            Class<?> adInfoClass = Class.forName(className, false, loader);
+            int installed = 0;
+            for (Constructor<?> constructor : adInfoClass.getDeclaredConstructors()) {
+                Class<?>[] parameters = constructor.getParameterTypes();
+                if (parameters.length != 1 || parameters[0] != String.class) continue;
+                constructor.setAccessible(true);
+                hook(constructor)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.moments-ads.ADInfo")
+                        .intercept(chain -> {
+                            if (moduleEnabled && momentsAdsEnabled) {
+                                info("Moments ad metadata constructor suppressed");
+                                return null;
+                            }
+                            return chain.proceed();
+                        });
+                installed++;
+            }
+            info("Moments ad filter hooks installed=" + installed + " class=" + className);
+        } catch (ClassNotFoundException error) {
+            info("Moments ad filter class unavailable: " + className);
+        } catch (Throwable error) {
+            failure("Moments ad filter hook failed", error);
+        }
     }
 
     private void preserveMomentDeletion(Object[] args) {
@@ -455,10 +490,12 @@ public final class WeChatAntiRecall extends XposedModule {
                             textRecallEnabled = settings.getBoolean("text_recall", true);
                             imageRecallEnabled = settings.getBoolean("image_recall", true);
                             momentsRecallEnabled = settings.getBoolean("moments_recall", true);
+                            momentsAdsEnabled = settings.getBoolean("moments_ads", false);
                             info("companion bridge settings received: module_enabled=" + moduleEnabled
                                     + " text_recall=" + textRecallEnabled
                                     + " image_recall=" + imageRecallEnabled
                                     + " moments_recall=" + momentsRecallEnabled
+                                    + " moments_ads=" + momentsAdsEnabled
                                     + " exact_time=" + enabled + " time_seconds=" + seconds);
                             installChatTimestampHooks(loader, enabled && moduleEnabled, seconds);
                         }
