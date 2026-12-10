@@ -184,6 +184,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private static final int MSG_TIME_SETTINGS = 2;
     private static final int MSG_APPEND_RECALL = 3;
     private volatile ReflectionCache reflection;
+    private volatile ClassLoader timestampClassLoader;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -478,24 +479,10 @@ public final class WeChatAntiRecall extends XposedModule {
             return;
         }
 
-        // Timestamp settings are read through the exported, caller-checked provider.
-        // A failed Messenger service bind must never prevent timestamp hooks.
-        try {
-            Bundle settings = context.getContentResolver().call(
-                    android.net.Uri.parse("content://com.gzg200101.wechatplus.records"),
-                    "get_time_settings", null, null);
-            if (settings == null) {
-                throw new IllegalStateException("settings provider returned null");
-            }
-            boolean enabled = settings.getBoolean("exact_time", false);
-            boolean seconds = settings.getBoolean("time_seconds", true);
-            moduleEnabled = settings.getBoolean("module_enabled", true);
-            info("exact time settings read from provider: module_enabled=" + moduleEnabled
-                    + " exact_time=" + enabled + " time_seconds=" + seconds);
-            installChatTimestampHooks(loader, enabled && moduleEnabled, seconds);
-        } catch (Throwable error) {
-            failure("exact time settings provider failed; timestamp hooks not enabled", error);
-        }
+        // Android package-visibility filtering can make ContentResolver.call report
+        // "Unknown authority" even when the companion app declares the provider.
+        // Use the already-exported explicit Messenger service for settings instead.
+        timestampClassLoader = loader;
 
         // Keep Messenger only for the optional recall log queue.
         if (!companionBindStarted.compareAndSet(false, true)) return;
@@ -507,7 +494,15 @@ public final class WeChatAntiRecall extends XposedModule {
             ServiceConnection connection = new ServiceConnection() {
                 @Override public void onServiceConnected(ComponentName name, IBinder binder) {
                     companionMessenger = new Messenger(binder);
-                    info("companion bridge connected for recall records: " + name);
+                    info("companion bridge connected: " + name);
+                    try {
+                        Message request = Message.obtain(null, MSG_GET_TIME_SETTINGS);
+                        request.replyTo = settingsReplyMessenger;
+                        companionMessenger.send(request);
+                        info("requested exact time settings through companion Messenger");
+                    } catch (Throwable error) {
+                        failure("exact time settings Messenger request failed", error);
+                    }
                     try {
                         Bundle pending;
                         while ((pending = pendingRecallRecords.poll()) != null) {
