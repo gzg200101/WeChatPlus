@@ -224,13 +224,19 @@ public final class WeChatAntiRecall extends XposedModule {
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
-        mainProcess = TARGET_PACKAGE.equals(param.getProcessName());
+        String processName = param.getProcessName();
+        mainProcess = TARGET_PACKAGE.equals(processName);
+        // Always emit this before any early return. If the process-name check is
+        // what prevents the attach hook, this is the only reliable entry evidence.
+        info("module loaded callback: package=" + TARGET_PACKAGE
+                + " process=" + processName
+                + " mainProcess=" + mainProcess
+                + " framework=" + getFrameworkName()
+                + ' ' + getFrameworkVersion() + " api=" + getApiVersion());
         if (!mainProcess) {
             detach();
             return;
         }
-        info("module loaded in main process; framework=" + getFrameworkName()
-                + ' ' + getFrameworkVersion() + " api=" + getApiVersion());
     }
 
     @Override
