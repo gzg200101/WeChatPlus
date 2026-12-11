@@ -358,12 +358,57 @@ public final class WeChatAntiRecall extends XposedModule {
                 @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
                 @Override public void onActivityDestroyed(Activity activity) {}
             });
+            inspectMomentsTimestampWidgetClasses(loader, app);
             persistMomentsDiagnostic(app, "[朋友圈诊断] 探针已启动；等待进入朋友圈页面。");
             info("Moments timestamp lifecycle probe registered");
         } catch (Throwable error) {
             failure("Moments timestamp probe registration failed", error);
             persistMomentsDiagnostic(hostContext,
                     "[朋友圈诊断] 探针启动失败：" + error.getClass().getName());
+        }
+    }
+
+
+    /**
+     * Inspect only declared API shape of the visible Moments header/footer widgets.
+     * No field values, post text, names, or runtime object contents are read.
+     */
+    private void inspectMomentsTimestampWidgetClasses(ClassLoader loader, Context context) {
+        String[] candidates = {
+                "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemHeader",
+                "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter"
+        };
+        for (String className : candidates) {
+            try {
+                Class<?> type = Class.forName(className, false, loader);
+                StringBuilder details = new StringBuilder();
+                details.append("[朋友圈结构诊断] ").append(className);
+                int methodCount = 0;
+                for (Method method : type.getDeclaredMethods()) {
+                    if (methodCount >= 80) break;
+                    details.append("\\n方法 ").append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int i = 0; i < params.length; i++) {
+                        if (i > 0) details.append(",");
+                        details.append(params[i].getSimpleName());
+                    }
+                    details.append("):").append(method.getReturnType().getSimpleName());
+                    methodCount++;
+                }
+                int fieldCount = 0;
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    if (fieldCount >= 80) break;
+                    details.append("\\n字段 ").append(field.getName())
+                            .append(":").append(field.getType().getSimpleName());
+                    fieldCount++;
+                }
+                details.append("\\n方法数上限=").append(methodCount)
+                        .append(" 字段数上限=").append(fieldCount);
+                persistMomentsDiagnostic(context, details.toString());
+            } catch (Throwable error) {
+                persistMomentsDiagnostic(context, "[朋友圈结构诊断] "
+                        + className + " 不可读取：" + error.getClass().getSimpleName());
+            }
         }
     }
 
