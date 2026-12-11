@@ -271,43 +271,35 @@ public final class WeChatAntiRecall extends XposedModule {
      */
     private void hookMomentsTimestampProbe(ClassLoader loader) {
         if (!momentsProbeHookInstalled.compareAndSet(false, true)) return;
-        String[] targets = {
-                "com.tencent.mm.plugin.sns.ui.SnsTimeLineUI",
-                "com.tencent.mm.plugin.sns.ui.SnsUserUI"
-        };
-        int installed = 0;
-        for (String className : targets) {
-            try {
-                Class<?> activityClass = Class.forName(className, false, loader);
-                Method onResume = activityClass.getDeclaredMethod("onResume");
-                onResume.setAccessible(true);
-                hook(onResume)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .setId("wechatplus.moments-timestamp.probe."
-                                + className.replace('.', '_'))
-                        .intercept(chain -> {
-                            Object result = chain.proceed();
-                            try {
-                                Activity activity = (Activity) chain.getThisObject();
-                                if (activity.getWindow() != null) {
-                                    View decor = activity.getWindow().getDecorView();
-                                    decor.postDelayed(() -> inspectMomentsViewTree(activity, decor), 500L);
-                                }
-                            } catch (Throwable error) {
-                                failure("Moments timestamp probe scheduling failed", error);
+        try {
+            // Hook the framework lifecycle once, then filter strictly by WeChat's
+            // Moments UI class names. This also works when onResume is inherited.
+            Method onResume = Activity.class.getDeclaredMethod("onResume");
+            onResume.setAccessible(true);
+            hook(onResume)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.moments-timestamp.read-only-probe")
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            Activity activity = (Activity) chain.getThisObject();
+                            String name = activity.getClass().getName();
+                            boolean momentsScreen = name.contains(".plugin.sns.ui.")
+                                    && (name.contains("SnsTimeLineUI")
+                                    || name.contains("SnsUserUI"));
+                            if (momentsScreen && activity.getWindow() != null) {
+                                View decor = activity.getWindow().getDecorView();
+                                decor.postDelayed(() -> inspectMomentsViewTree(activity, decor), 500L);
                             }
-                            return result;
-                        });
-                installed++;
-            } catch (ClassNotFoundException error) {
-                info("Moments timestamp probe target unavailable: " + className);
-            } catch (NoSuchMethodException error) {
-                info("Moments timestamp probe onResume not declared: " + className);
-            } catch (Throwable error) {
-                failure("Moments timestamp probe hook failed: " + className, error);
-            }
+                        } catch (Throwable error) {
+                            failure("Moments timestamp probe scheduling failed", error);
+                        }
+                        return result;
+                    });
+            info("Moments timestamp read-only lifecycle probe installed");
+        } catch (Throwable error) {
+            failure("Moments timestamp probe hook failed", error);
         }
-        info("Moments timestamp read-only probe hooks installed=" + installed);
     }
 
     private void inspectMomentsViewTree(Activity activity, View decor) {
