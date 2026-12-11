@@ -525,19 +525,27 @@ public final class WeChatAntiRecall extends XposedModule {
             if (momentsProbeRoots.containsKey(decor)) return;
             momentsProbeRoots.put(decor, Boolean.TRUE);
         }
-        StringBuilder tree = new StringBuilder(4096);
+        StringBuilder tree = new StringBuilder(12000);
         int[] count = {0};
-        appendMomentsViewTree(decor, 0, tree, count);
+        int[] timeLikeCount = {0};
+        int[] secondLikeCount = {0};
+        appendMomentsViewTree(decor, 0, tree, count, timeLikeCount, secondLikeCount);
         String diagnostic = "[朋友圈诊断] 页面=" + activity.getClass().getName()
-                + "，节点数=" + count[0] + "（仅控件类名/资源ID/时间标签标记）\\n" + tree;
+                + "，节点数=" + count[0]
+                + "，时间样式标签数=" + timeLikeCount[0]
+                + "，含秒样式标签数=" + secondLikeCount[0]
+                + "（只记录控件元数据，不记录文本内容）\\n" + tree;
         persistMomentsDiagnostic(activity, diagnostic);
-        info("Moments view tree captured; nodes=" + count[0]);
+        info("Moments view tree captured; nodes=" + count[0]
+                + " timeLikeLabels=" + timeLikeCount[0]
+                + " secondLikeLabels=" + secondLikeCount[0]);
     }
 
-    private void appendMomentsViewTree(View view, int depth, StringBuilder out, int[] count) {
-        if (view == null || count[0] >= 220) return;
+    private void appendMomentsViewTree(View view, int depth, StringBuilder out,
+                                       int[] count, int[] timeLikeCount, int[] secondLikeCount) {
+        if (view == null || count[0] >= 1200) return;
         count[0]++;
-        for (int i = 0; i < Math.min(depth, 12); i++) out.append("  ");
+        for (int i = 0; i < Math.min(depth, 16); i++) out.append("  ");
         out.append(view.getClass().getName());
         int id = view.getId();
         if (id != View.NO_ID) {
@@ -550,21 +558,30 @@ public final class WeChatAntiRecall extends XposedModule {
         Object tag = view.getTag();
         if (tag != null) out.append(" tag=").append(tag.getClass().getName());
         if (view instanceof TextView) {
-            // Inspect only whether the displayed label resembles a date/time.
-            // Never write the actual Moments text or timestamp to the log.
+            // Match date/time formats, but never persist the actual post text.
             CharSequence text = ((TextView) view).getText();
             if (text != null) {
                 String value = text.toString().trim();
-                boolean timeLike = value.matches(".*(?:[0-2]?\\\\d:[0-5]\\\\d)(?::[0-5]\\\\d)?.*")
-                        || value.matches(".*(?:昨天|前天|\\\\d{1,2}月\\\\d{1,2}日).*");
-                if (timeLike) out.append(" [time-like-label]");
+                boolean secondLike = value.matches(".*(?:[0-2]?\\d:[0-5]\\d:[0-5]\\d).*");
+                boolean timeLike = secondLike
+                        || value.matches(".*(?:[0-2]?\\d:[0-5]\\d).*")
+                        || value.matches(".*(?:昨天|前天|\\d{1,2}月\\d{1,2}日).*");
+                if (timeLike) {
+                    timeLikeCount[0]++;
+                    out.append(" [time-like-label]");
+                }
+                if (secondLike) {
+                    secondLikeCount[0]++;
+                    out.append(" [second-like-label]");
+                }
             }
         }
         out.append('\n');
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount() && count[0] < 220; i++) {
-                appendMomentsViewTree(group.getChildAt(i), depth + 1, out, count);
+            for (int i = 0; i < group.getChildCount() && count[0] < 1200; i++) {
+                appendMomentsViewTree(group.getChildAt(i), depth + 1, out,
+                        count, timeLikeCount, secondLikeCount);
             }
         }
     }
