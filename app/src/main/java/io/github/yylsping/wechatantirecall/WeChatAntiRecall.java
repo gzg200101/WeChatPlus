@@ -463,6 +463,8 @@ public final class WeChatAntiRecall extends XposedModule {
                         + ":" + String.valueOf(lookupError.getMessage());
             }
 
+            final String targetStateForLog = targetState;
+
             info("Moments receiver preflight: senderPackage=" + context.getPackageName()
                     + " senderUserId=" + (Process.myUid() / 100000)
                     + " senderUid=" + Process.myUid()
