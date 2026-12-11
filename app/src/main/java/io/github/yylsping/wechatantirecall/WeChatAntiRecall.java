@@ -476,11 +476,22 @@ public final class WeChatAntiRecall extends XposedModule {
             context.sendOrderedBroadcast(intent, null,
                     new android.content.BroadcastReceiver() {
                         @Override public void onReceive(Context receiverContext, Intent resultIntent) {
+                            Bundle ack = getResultExtras(false);
+                            boolean received = ack != null
+                                    && ack.getBoolean("wechatplus_diagnostic_received", false);
+                            String receiverStatus = ack == null ? "no_ack"
+                                    : String.valueOf(ack.getString("wechatplus_diagnostic_status", "unknown"));
                             info("Moments diagnostic ordered broadcast completed"
                                     + " resultCode=" + getResultCode()
+                                    + " received=" + received
+                                    + " receiverStatus=" + receiverStatus
+                                    + " resultData=" + getResultData()
                                     + " targetState=" + targetStateForLog);
+                            if (getResultCode() != android.app.Activity.RESULT_OK || !received) {
+                                info("Moments diagnostic receiver did not confirm persistence");
+                            }
                         }
-                    }, null, android.app.Activity.RESULT_OK, null, null);
+                    }, null, android.app.Activity.RESULT_CANCELED, null, null);
             info("Moments diagnostic ordered broadcast queued");
             return;
         } catch (Throwable error) {
