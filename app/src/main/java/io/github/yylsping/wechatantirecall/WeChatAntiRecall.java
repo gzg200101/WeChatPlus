@@ -236,9 +236,8 @@ public final class WeChatAntiRecall extends XposedModule {
     @Override
     public void onPackageReady(PackageReadyParam param) {
         String packageName = param.getPackageName();
-        String processName = param.getProcessName();
         info("package-ready callback: package=" + packageName
-                + " process=" + processName + " first=" + param.isFirstPackage());
+                + " first=" + param.isFirstPackage());
         if (!mainProcess || !TARGET_PACKAGE.equals(packageName)) {
             info("package-ready ignored: mainProcess=" + mainProcess
                     + " package=" + packageName);
