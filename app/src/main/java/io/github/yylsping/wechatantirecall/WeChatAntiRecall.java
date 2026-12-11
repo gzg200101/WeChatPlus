@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.ContentValues;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.content.ServiceConnection;
 import android.os.IBinder;
@@ -403,6 +404,27 @@ public final class WeChatAntiRecall extends XposedModule {
 
     private void persistMomentsDiagnostic(Context context, String diagnostic) {
         if (context == null || diagnostic == null || diagnostic.isEmpty()) return;
+
+        // Use the exported, write-only provider first. It returns an explicit
+        // saved/error result and does not depend on a cross-process Service bind.
+        try {
+            Bundle extras = new Bundle();
+            extras.putString("diagnostic", diagnostic);
+            Bundle result = context.getContentResolver().call(
+                    Uri.parse("content://com.gzg200101.wechatplus.dev.records"),
+                    "append_moments_diagnostic", null, extras);
+            if (result != null && result.getBoolean("saved", false)) {
+                info("Moments diagnostic saved through provider");
+                return;
+            }
+            String reason = result == null ? "provider_returned_null"
+                    : result.getString("error", "provider_saved_false");
+            failure("Moments diagnostic provider rejected write: " + reason, null);
+        } catch (Throwable error) {
+            failure("Moments diagnostic provider call failed", error);
+        }
+
+        // Keep Messenger as a fallback and queue until its connection is ready.
         Messenger service = companionMessenger;
         if (service == null) {
             if (pendingMomentsDiagnostics.size() < 32) pendingMomentsDiagnostics.offer(diagnostic);
