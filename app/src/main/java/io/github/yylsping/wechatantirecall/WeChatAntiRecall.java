@@ -20,6 +20,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.TextView;
 
@@ -160,6 +161,8 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
+    private final Map<View, Boolean> momentsProbeRoots = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<View, Boolean> timestampRoots = Collections.synchronizedMap(new WeakHashMap<>());
     private final BoundedSet<String> insertedMarkers = new BoundedSet<>(CACHE_LIMIT);
     private final BoundedMap<Long, LocatorTarget> markerTargets =
@@ -251,11 +254,94 @@ public final class WeChatAntiRecall extends XposedModule {
             hookSnsAntiRecall(loader);
             hookMomentsAds(loader);
             hookChatTimestamp(loader);
+            hookMomentsTimestampProbe(loader);
             this.info("hooks installed at Application.attach for WeChat "
                     + spec.versionName + " (" + spec.versionCode
                     + "): recall path + native locator");
         } catch (Throwable error) {
             failure("business hook installation failed", error);
+        }
+    }
+
+
+    /**
+     * Development-only, read-only inspection of the Moments timeline view tree.
+     * It records class names and resource IDs only; never reads post text or user data.
+     * This gives us the exact 8.0.80 row/widget structure before adding a display hook.
+     */
+    private void hookMomentsTimestampProbe(ClassLoader loader) {
+        if (!momentsProbeHookInstalled.compareAndSet(false, true)) return;
+        String[] targets = {
+                "com.tencent.mm.plugin.sns.ui.SnsTimeLineUI",
+                "com.tencent.mm.plugin.sns.ui.SnsUserUI"
+        };
+        int installed = 0;
+        for (String className : targets) {
+            try {
+                Class<?> activityClass = Class.forName(className, false, loader);
+                Method onResume = activityClass.getDeclaredMethod("onResume");
+                onResume.setAccessible(true);
+                hook(onResume)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.moments-timestamp.probe."
+                                + className.replace('.', '_'))
+                        .intercept(chain -> {
+                            Object result = chain.proceed();
+                            try {
+                                Activity activity = (Activity) chain.getThisObject();
+                                if (activity.getWindow() != null) {
+                                    View decor = activity.getWindow().getDecorView();
+                                    decor.postDelayed(() -> inspectMomentsViewTree(activity, decor), 500L);
+                                }
+                            } catch (Throwable error) {
+                                failure("Moments timestamp probe scheduling failed", error);
+                            }
+                            return result;
+                        });
+                installed++;
+            } catch (ClassNotFoundException error) {
+                info("Moments timestamp probe target unavailable: " + className);
+            } catch (NoSuchMethodException error) {
+                info("Moments timestamp probe onResume not declared: " + className);
+            } catch (Throwable error) {
+                failure("Moments timestamp probe hook failed: " + className, error);
+            }
+        }
+        info("Moments timestamp read-only probe hooks installed=" + installed);
+    }
+
+    private void inspectMomentsViewTree(Activity activity, View decor) {
+        if (activity.isFinishing() || decor == null) return;
+        synchronized (momentsProbeRoots) {
+            if (momentsProbeRoots.containsKey(decor)) return;
+            momentsProbeRoots.put(decor, Boolean.TRUE);
+        }
+        StringBuilder tree = new StringBuilder(4096);
+        int[] count = {0};
+        appendMomentsViewTree(decor, 0, tree, count);
+        info("Moments view tree (" + activity.getClass().getName()
+                + "), nodes=" + count[0] + " [class/resource-id only]:\n" + tree);
+    }
+
+    private void appendMomentsViewTree(View view, int depth, StringBuilder out, int[] count) {
+        if (view == null || count[0] >= 220) return;
+        count[0]++;
+        for (int i = 0; i < Math.min(depth, 12); i++) out.append("  ");
+        out.append(view.getClass().getName());
+        int id = view.getId();
+        if (id != View.NO_ID) {
+            try {
+                out.append(" #").append(view.getResources().getResourceEntryName(id));
+            } catch (Throwable ignored) {
+                out.append(" #id/").append(id);
+            }
+        }
+        out.append('\n');
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount() && count[0] < 220; i++) {
+                appendMomentsViewTree(group.getChildAt(i), depth + 1, out, count);
+            }
         }
     }
 
