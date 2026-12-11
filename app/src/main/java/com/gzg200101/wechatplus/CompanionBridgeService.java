@@ -20,6 +20,7 @@ public final class CompanionBridgeService extends Service {
     private static final int MSG_GET_TIME_SETTINGS = 1;
     private static final int MSG_TIME_SETTINGS = 2;
     private static final int MSG_APPEND_RECALL = 3;
+    private static final int MSG_APPEND_DIAGNOSTIC = 4;
 
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override public void handleMessage(Message message) {
@@ -47,6 +48,14 @@ public final class CompanionBridgeService extends Service {
             }
             if (message.what == MSG_APPEND_RECALL && data != null) {
                 appendRecall(data);
+                return;
+            }
+            if (message.what == MSG_APPEND_DIAGNOSTIC && data != null) {
+                String diagnostic = safe(data.getString("diagnostic"));
+                if (!diagnostic.isEmpty()) {
+                    if (diagnostic.length() > 12000) diagnostic = diagnostic.substring(0, 12000);
+                    LocalLog.appendDiagnostic(CompanionBridgeService.this, diagnostic);
+                }
                 return;
             }
             super.handleMessage(message);
