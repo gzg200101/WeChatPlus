@@ -432,44 +432,22 @@ public final class WeChatAntiRecall extends XposedModule {
     private void persistMomentsDiagnostic(Context context, String diagnostic) {
         if (context == null || diagnostic == null || diagnostic.isEmpty()) return;
 
-        // Preflight provider visibility in the actual host process before calling it.
-        // This distinguishes a missing per-user install/manifest registration from a
-        // provider-side rejection and records the exact process user for diagnosis.
-        final String authority = "com.gzg200101.wechatplus.dev.records";
+        // Use an explicit exported receiver. Provider authority lookup from the
+        // WeChat process can be hidden by Android package-visibility rules.
         try {
-            android.content.pm.ProviderInfo providerInfo =
-                    context.getPackageManager().resolveContentProvider(authority, 0);
-            info("Moments provider preflight: authority=" + authority
-                    + " resolved=" + (providerInfo != null)
-                    + " providerPackage=" + (providerInfo == null ? "null" : providerInfo.packageName)
-                    + " providerClass=" + (providerInfo == null ? "null" : providerInfo.name)
-                    + " providerUid=" + (providerInfo == null ? -1 : providerInfo.applicationInfo.uid)
-                    + " callerPackage=" + context.getPackageName()
-                    + " callerUid=" + android.os.Process.myUid());
-        } catch (Throwable lookupError) {
-            failure("Moments provider preflight lookup failed", lookupError);
-        }
-
-        // Use the exported, write-only provider first. It returns an explicit
-        // saved/error result and does not depend on a cross-process Service bind.
-        try {
-            Bundle extras = new Bundle();
-            extras.putString("diagnostic", diagnostic);
-            Bundle result = context.getContentResolver().call(
-                    Uri.parse("content://" + authority),
-                    "append_moments_diagnostic", null, extras);
-            if (result != null && result.getBoolean("saved", false)) {
-                info("Moments diagnostic saved through provider");
-                return;
-            }
-            String reason = result == null ? "provider_returned_null"
-                    : result.getString("error", "provider_saved_false");
-            failure("Moments diagnostic provider rejected write: " + reason, null);
+            Intent intent = new Intent("com.gzg200101.wechatplus.dev.APPEND_DIAGNOSTIC");
+            intent.setComponent(new ComponentName(
+                    "com.gzg200101.wechatplus.dev",
+                    "com.gzg200101.wechatplus.DiagnosticReceiver"));
+            intent.putExtra("diagnostic", diagnostic);
+            context.sendBroadcast(intent);
+            info("Moments diagnostic sent through explicit receiver");
+            return;
         } catch (Throwable error) {
-            failure("Moments diagnostic provider call failed", error);
+            failure("Moments diagnostic broadcast failed", error);
         }
 
-        // Keep Messenger as a fallback and queue until its connection is ready.
+        // Messenger remains a fallback if the explicit broadcast cannot be sent.
         Messenger service = companionMessenger;
         if (service == null) {
             if (pendingMomentsDiagnostics.size() < 32) pendingMomentsDiagnostics.offer(diagnostic);
