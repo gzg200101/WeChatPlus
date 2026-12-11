@@ -13,6 +13,16 @@ public final class LocalLog {
         if (context == null) return;
         SharedPreferences settings = context.getSharedPreferences("wechatplus_settings", Context.MODE_PRIVATE);
         if (!settings.getBoolean("local_record", true)) return;
+        appendInternal(context, message);
+    }
+
+    /** Diagnostics are operational feedback, not recall records; do not hide them when recall logging is off. */
+    public static void appendDiagnostic(Context context, String message) {
+        if (context == null) return;
+        appendInternal(context, message);
+    }
+
+    private static void appendInternal(Context context, String message) {
         SharedPreferences logs = context.getSharedPreferences("wechatplus_logs", Context.MODE_PRIVATE);
         String old = logs.getString("entries", "");
         String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
