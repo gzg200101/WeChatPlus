@@ -235,10 +235,17 @@ public final class WeChatAntiRecall extends XposedModule {
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
-        if (!mainProcess || !TARGET_PACKAGE.equals(param.getPackageName())
-                || !param.isFirstPackage()) {
+        String packageName = param.getPackageName();
+        String processName = param.getProcessName();
+        info("package-ready callback: package=" + packageName
+                + " process=" + processName + " first=" + param.isFirstPackage());
+        if (!mainProcess || !TARGET_PACKAGE.equals(packageName)) {
+            info("package-ready ignored: mainProcess=" + mainProcess
+                    + " package=" + packageName);
             return;
         }
+        // Do not depend on isFirstPackage(): the module is scoped to one target
+        // package and our own atomic guard already prevents duplicate attach hooks.
         if (!attachHookInstalled.compareAndSet(false, true)) return;
 
         try {
@@ -265,6 +272,8 @@ public final class WeChatAntiRecall extends XposedModule {
         try {
             Context appContext = context.getApplicationContext();
             hostContext = appContext;
+            persistMomentsDiagnostic(appContext,
+                    "[朋友圈诊断] Application.attach 已拦截；开始注册只读页面探针。");
             bindCompanionBridge();
             // Install the read-only Moments probe before optional reflection hooks.
             // A failure in chat timestamp/reflection setup must not prevent diagnostics.
