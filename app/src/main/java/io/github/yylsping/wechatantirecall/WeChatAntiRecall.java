@@ -167,6 +167,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
     private final Map<View, Boolean> momentsProbeRoots = Collections.synchronizedMap(new WeakHashMap<>());
+    private final BoundedSet<String> momentsActivityLogged = new BoundedSet<>(40);
     private final Map<View, Boolean> timestampRoots = Collections.synchronizedMap(new WeakHashMap<>());
     private final BoundedSet<String> insertedMarkers = new BoundedSet<>(CACHE_LIMIT);
     private final BoundedMap<Long, LocatorTarget> markerTargets =
@@ -265,6 +266,13 @@ public final class WeChatAntiRecall extends XposedModule {
             Context appContext = context.getApplicationContext();
             hostContext = appContext;
             bindCompanionBridge();
+            // Install the read-only Moments probe before optional reflection hooks.
+            // A failure in chat timestamp/reflection setup must not prevent diagnostics.
+            try {
+                hookMomentsTimestampProbe(loader);
+            } catch (Throwable probeError) {
+                failure("Moments probe could not be installed", probeError);
+            }
             PackageInfo info = appContext.getPackageManager().getPackageInfo(TARGET_PACKAGE, 0);
             long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? info.getLongVersionCode() : info.versionCode;
@@ -283,7 +291,6 @@ public final class WeChatAntiRecall extends XposedModule {
             hookSnsAntiRecall(loader);
             hookMomentsAds(loader);
             hookChatTimestamp(loader);
-            hookMomentsTimestampProbe(loader);
             this.info("hooks installed at Application.attach for WeChat "
                     + spec.versionName + " (" + spec.versionCode
                     + "): recall path + native locator");
@@ -311,6 +318,12 @@ public final class WeChatAntiRecall extends XposedModule {
                     try {
                         String name = activity.getClass().getName();
                         String lower = name.toLowerCase(java.util.Locale.ROOT);
+                        // Record a bounded list of resumed WeChat activity class names.
+                        // This reveals the actual timeline class even if its name has no SNS token.
+                        if (momentsActivityLogged.add(name)) {
+                            persistMomentsDiagnostic(activity,
+                                    "[朋友圈诊断] Activity观察：" + name);
+                        }
                         // WeChat has used more than one package prefix for SNS screens.
                         if (lower.contains("sns") || lower.contains("timeline")) {
                             persistMomentsDiagnostic(activity,
