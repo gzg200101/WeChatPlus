@@ -5,6 +5,7 @@ on:
     branches:
       - "main"
       - "feature/v1.1-settings-tools"
+      - "feature/moments-timestamp"
   workflow_dispatch:
 
 jobs:
