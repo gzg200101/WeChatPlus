@@ -328,6 +328,19 @@ public final class WeChatAntiRecall extends XposedModule {
                 out.append(" #id/").append(id);
             }
         }
+        Object tag = view.getTag();
+        if (tag != null) out.append(" tag=").append(tag.getClass().getName());
+        if (view instanceof TextView) {
+            // Inspect only whether the displayed label resembles a date/time.
+            // Never write the actual Moments text or timestamp to the log.
+            CharSequence text = ((TextView) view).getText();
+            if (text != null) {
+                String value = text.toString().trim();
+                boolean timeLike = value.matches(".*(?:[0-2]?\\\\d:[0-5]\\\\d)(?::[0-5]\\\\d)?.*")
+                        || value.matches(".*(?:昨天|前天|\\\\d{1,2}月\\\\d{1,2}日).*");
+                if (timeLike) out.append(" [time-like-label]");
+            }
+        }
         out.append('\n');
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
