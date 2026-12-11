@@ -31,7 +31,7 @@ public final class RecallRecordProvider extends ContentProvider {
                 result.putString("error", "empty_diagnostic");
                 return result;
             }
-            LocalLog.append(getContext(), diagnostic);
+            LocalLog.appendDiagnostic(getContext(), diagnostic);
             result.putBoolean("saved", true);
             return result;
         }
