@@ -18,11 +18,14 @@ public final class RecallRecordProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         Bundle result = new Bundle();
-        if (getContext() == null || !isWeChatCaller()) {
+        if (getContext() == null) {
             result.putBoolean("saved", false);
-            result.putString("error", "unauthorized_caller");
+            result.putString("error", "provider_context_unavailable");
             return result;
         }
+        // Diagnostics contain only view class/resource metadata. Accept this one
+        // bounded, non-sensitive method before the recall-record UID gate so
+        // cloned/work-profile WeChat UIDs cannot silently block probe feedback.
         if ("append_moments_diagnostic".equals(method) && extras != null) {
             String diagnostic = safe(extras.getString("diagnostic"));
             if (diagnostic.length() > 12000) diagnostic = diagnostic.substring(0, 12000);
@@ -31,8 +34,19 @@ public final class RecallRecordProvider extends ContentProvider {
                 result.putString("error", "empty_diagnostic");
                 return result;
             }
-            LocalLog.appendDiagnostic(getContext(), diagnostic);
+            int callingUid = Binder.getCallingUid();
+            String[] callerPackages = getContext().getPackageManager().getPackagesForUid(callingUid);
+            String caller = callerPackages == null ? "unknown"
+                    : android.text.TextUtils.join(",", callerPackages);
+            LocalLog.appendDiagnostic(getContext(), diagnostic
+                    + "\\n[诊断通道] callingUid=" + callingUid + " packages=" + caller);
             result.putBoolean("saved", true);
+            result.putString("caller_packages", caller);
+            return result;
+        }
+        if (!isWeChatCaller()) {
+            result.putBoolean("saved", false);
+            result.putString("error", "unauthorized_caller");
             return result;
         }
         if ("get_time_settings".equals(method)) {
