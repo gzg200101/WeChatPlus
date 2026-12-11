@@ -383,6 +383,8 @@ public final class WeChatAntiRecall extends XposedModule {
                 Class<?> type = Class.forName(className, false, loader);
                 StringBuilder details = new StringBuilder();
                 details.append("[朋友圈结构诊断] ").append(className);
+                Class<?> parent = type.getSuperclass();
+                details.append("\\n父类=").append(parent == null ? "null" : parent.getName());
                 int methodCount = 0;
                 for (Method method : type.getDeclaredMethods()) {
                     if (methodCount >= 80) break;
@@ -390,21 +392,65 @@ public final class WeChatAntiRecall extends XposedModule {
                     Class<?>[] params = method.getParameterTypes();
                     for (int i = 0; i < params.length; i++) {
                         if (i > 0) details.append(",");
-                        details.append(params[i].getSimpleName());
+                        details.append(params[i].getName());
                     }
-                    details.append("):").append(method.getReturnType().getSimpleName());
+                    details.append("):").append(method.getReturnType().getName());
                     methodCount++;
                 }
                 int fieldCount = 0;
-                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                for (Field field : type.getDeclaredFields()) {
                     if (fieldCount >= 80) break;
+                    Class<?> fieldType = field.getType();
                     details.append("\\n字段 ").append(field.getName())
-                            .append(":").append(field.getType().getSimpleName());
+                            .append(":").append(fieldType.getName());
+                    if (!fieldType.isPrimitive() && !fieldType.getName().startsWith("java.")
+                            && !fieldType.getName().startsWith("android.")) {
+                        details.append(" [引用类型]");
+                    }
                     fieldCount++;
                 }
-                details.append("\\n方法数上限=").append(methodCount)
-                        .append(" 字段数上限=").append(fieldCount);
+                details.append("\\n方法数=").append(methodCount)
+                        .append(" 字段数=").append(fieldCount);
                 persistMomentsDiagnostic(context, details.toString());
+
+                if (className.endsWith("ImproveItemFooter")) {
+                    int inspected = 0;
+                    for (Field field : type.getDeclaredFields()) {
+                        Class<?> fieldType = field.getType();
+                        if (fieldType.isPrimitive() || fieldType.isArray()
+                                || fieldType.getName().startsWith("java.")
+                                || fieldType.getName().startsWith("android.")
+                                || inspected >= 8) continue;
+                        StringBuilder referenced = new StringBuilder();
+                        referenced.append("[朋友圈引用类型诊断] 字段 ")
+                                .append(field.getName()).append(" -> ")
+                                .append(fieldType.getName());
+                        Class<?> fieldParent = fieldType.getSuperclass();
+                        referenced.append("\\n父类=")
+                                .append(fieldParent == null ? "null" : fieldParent.getName());
+                        int nestedFields = 0;
+                        for (Field nested : fieldType.getDeclaredFields()) {
+                            if (nestedFields >= 24) break;
+                            referenced.append("\\n成员字段 ").append(nested.getName())
+                                    .append(":").append(nested.getType().getName());
+                            nestedFields++;
+                        }
+                        int nestedMethods = 0;
+                        for (Method nested : fieldType.getDeclaredMethods()) {
+                            if (nestedMethods >= 24) break;
+                            referenced.append("\\n成员方法 ").append(nested.getName()).append("(");
+                            Class<?>[] nestedParams = nested.getParameterTypes();
+                            for (int i = 0; i < nestedParams.length; i++) {
+                                if (i > 0) referenced.append(",");
+                                referenced.append(nestedParams[i].getName());
+                            }
+                            referenced.append("):").append(nested.getReturnType().getName());
+                            nestedMethods++;
+                        }
+                        persistMomentsDiagnostic(context, referenced.toString());
+                        inspected++;
+                    }
+                }
             } catch (Throwable error) {
                 persistMomentsDiagnostic(context, "[朋友圈结构诊断] "
                         + className + " 不可读取：" + error.getClass().getSimpleName());
