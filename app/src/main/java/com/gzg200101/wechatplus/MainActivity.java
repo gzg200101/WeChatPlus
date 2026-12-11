@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
         addSwitch("记录撤回消息", "recall_log");
         addSwitch("保存本地记录", "local_record");
         addButton("查看本地记录", this::showLogs);
+        addButton("查看朋友圈诊断信息", this::showLogs);
         addButton("清空本地记录", this::confirmClearLogs);
 
         addSection("快捷工具", "第一版先支持粘贴文本后复制或提取网址；微信聊天内长按快捷菜单会在后续版本单独接入。");
@@ -361,7 +362,7 @@ public class MainActivity extends Activity {
     }
 
     private void showLogs() {
-        beginPage("WeChatPlus 本地记录", "记录仅保存在本机。支持关键词筛选、复制和分享导出。");
+        beginPage("WeChatPlus 本地记录", "撤回记录与朋友圈诊断信息均保存在本机。朋友圈诊断只包含界面控件类名、资源ID及时间标签标记，不保存动态正文。支持关键词筛选、复制和分享导出。");
 
         EditText query = new EditText(this);
         query.setSingleLine(true);
