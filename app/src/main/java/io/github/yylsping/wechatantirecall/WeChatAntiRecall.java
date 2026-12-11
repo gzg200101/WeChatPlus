@@ -272,16 +272,28 @@ public final class WeChatAntiRecall extends XposedModule {
     private void hookMomentsTimestampProbe(ClassLoader loader) {
         if (!momentsProbeHookInstalled.compareAndSet(false, true)) return;
         try {
-            Application application = (Application) hostContext;
-            if (application == null) throw new IllegalStateException("WeChat application context unavailable");
+            final Context app = hostContext == null ? null : hostContext.getApplicationContext();
+            if (!(app instanceof Application)) {
+                throw new IllegalStateException("WeChat Application context unavailable");
+            }
+            Application application = (Application) app;
             application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityResumed(Activity activity) {
-                    String name = activity.getClass().getName();
-                    boolean momentsScreen = name.contains(".plugin.sns.ui.")
-                            && (name.contains("SnsTimeLineUI") || name.contains("SnsUserUI"));
-                    if (!momentsScreen || activity.getWindow() == null) return;
-                    View decor = activity.getWindow().getDecorView();
-                    decor.postDelayed(() -> inspectMomentsViewTree(activity, decor), 1200L);
+                    try {
+                        String name = activity.getClass().getName();
+                        String lower = name.toLowerCase(java.util.Locale.ROOT);
+                        // WeChat has used more than one package prefix for SNS screens.
+                        if (lower.contains("sns") || lower.contains("timeline")) {
+                            persistMomentsDiagnostic(activity,
+                                    "[朋友圈诊断] 检测到候选页面：" + name);
+                            if (activity.getWindow() != null) {
+                                View decor = activity.getWindow().getDecorView();
+                                decor.postDelayed(() -> inspectMomentsViewTree(activity, decor), 1200L);
+                            }
+                        }
+                    } catch (Throwable error) {
+                        failure("Moments activity callback failed", error);
+                    }
                 }
                 @Override public void onActivityCreated(Activity activity, Bundle state) {}
                 @Override public void onActivityStarted(Activity activity) {}
@@ -290,9 +302,31 @@ public final class WeChatAntiRecall extends XposedModule {
                 @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
                 @Override public void onActivityDestroyed(Activity activity) {}
             });
-            info("Moments timestamp ActivityLifecycleCallbacks probe installed");
+            persistMomentsDiagnostic(app, "[朋友圈诊断] 探针已启动；等待进入朋友圈页面。");
+            info("Moments timestamp lifecycle probe registered");
         } catch (Throwable error) {
             failure("Moments timestamp probe registration failed", error);
+            persistMomentsDiagnostic(hostContext,
+                    "[朋友圈诊断] 探针启动失败：" + error.getClass().getName());
+        }
+    }
+
+    private void persistMomentsDiagnostic(Context context, String diagnostic) {
+        if (context == null) return;
+        try {
+            Bundle data = new Bundle();
+            data.putString("diagnostic", diagnostic);
+            android.net.Uri uri = android.net.Uri.parse(
+                    "content://com.gzg200101.wechatplus.dev.records");
+            Bundle saved = context.getContentResolver().call(
+                    uri, "append_moments_diagnostic", null, data);
+            if (saved == null || !saved.getBoolean("saved", false)) {
+                String reason = saved == null ? "provider_returned_null"
+                        : saved.getString("error", "save_rejected");
+                Log.w(TAG, "Moments diagnostic save failed: " + reason);
+            }
+        } catch (Throwable error) {
+            Log.e(TAG, "Moments diagnostic provider bridge failed", error);
         }
     }
 
@@ -307,22 +341,8 @@ public final class WeChatAntiRecall extends XposedModule {
         appendMomentsViewTree(decor, 0, tree, count);
         String diagnostic = "[朋友圈诊断] 页面=" + activity.getClass().getName()
                 + "，节点数=" + count[0] + "（仅控件类名/资源ID/时间标签标记）\\n" + tree;
+        persistMomentsDiagnostic(activity, diagnostic);
         info("Moments view tree captured; nodes=" + count[0]);
-        try {
-            Bundle data = new Bundle();
-            data.putString("diagnostic", diagnostic);
-            android.net.Uri uri = android.net.Uri.parse(
-                    "content://com.gzg200101.wechatplus.dev.records");
-            Bundle saved = activity.getContentResolver().call(
-                    uri, "append_moments_diagnostic", null, data);
-            if (saved == null || !saved.getBoolean("saved", false)) {
-                failure("Moments diagnostic could not be saved to WeChatPlus local logs", null);
-            } else {
-                info("Moments diagnostic saved to WeChatPlus local logs");
-            }
-        } catch (Throwable error) {
-            failure("Moments diagnostic provider bridge failed", error);
-        }
     }
 
     private void appendMomentsViewTree(View view, int depth, StringBuilder out, int[] count) {
