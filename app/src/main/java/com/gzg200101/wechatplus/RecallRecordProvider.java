@@ -23,6 +23,18 @@ public final class RecallRecordProvider extends ContentProvider {
             result.putString("error", "unauthorized_caller");
             return result;
         }
+        if ("append_moments_diagnostic".equals(method) && extras != null) {
+            String diagnostic = safe(extras.getString("diagnostic"));
+            if (diagnostic.length() > 12000) diagnostic = diagnostic.substring(0, 12000);
+            if (diagnostic.isEmpty()) {
+                result.putBoolean("saved", false);
+                result.putString("error", "empty_diagnostic");
+                return result;
+            }
+            LocalLog.append(getContext(), diagnostic);
+            result.putBoolean("saved", true);
+            return result;
+        }
         if ("get_time_settings".equals(method)) {
             android.content.SharedPreferences timeSettings =
                     getContext().getSharedPreferences("wechatplus_settings", 0);
