@@ -17,6 +17,13 @@
         <service
             android:name=".CompanionBridgeService"
             android:exported="true" />
+        <receiver
+            android:name=".DiagnosticReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.gzg200101.wechatplus.dev.APPEND_DIAGNOSTIC" />
+            </intent-filter>
+        </receiver>
         <activity
             android:name=".MainActivity"
             android:exported="true">
