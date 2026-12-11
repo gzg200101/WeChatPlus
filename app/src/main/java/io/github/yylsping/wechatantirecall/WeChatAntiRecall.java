@@ -432,19 +432,57 @@ public final class WeChatAntiRecall extends XposedModule {
     private void persistMomentsDiagnostic(Context context, String diagnostic) {
         if (context == null || diagnostic == null || diagnostic.isEmpty()) return;
 
-        // Use an explicit exported receiver. Provider authority lookup from the
-        // WeChat process can be hidden by Android package-visibility rules.
+        // Resolve the exact exported component in the same Android user as WeChat
+        // before sending. sendBroadcast() returning normally does not prove delivery.
         try {
             Intent intent = new Intent("com.gzg200101.wechatplus.dev.APPEND_DIAGNOSTIC");
-            intent.setComponent(new ComponentName(
+            ComponentName target = new ComponentName(
                     "com.gzg200101.wechatplus.dev",
-                    "com.gzg200101.wechatplus.DiagnosticReceiver"));
+                    "com.gzg200101.wechatplus.DiagnosticReceiver");
+            intent.setComponent(target);
             intent.putExtra("diagnostic", diagnostic);
-            context.sendBroadcast(intent);
-            info("Moments diagnostic sent through explicit receiver");
+
+            String targetState;
+            try {
+                android.content.pm.PackageInfo targetPackage =
+                        context.getPackageManager().getPackageInfo(target.getPackageName(), 0);
+                android.content.pm.ResolveInfo resolved =
+                        context.getPackageManager().resolveReceiver(intent, 0);
+                if (resolved == null || resolved.activityInfo == null) {
+                    targetState = "packageInstalled=true receiverResolved=false";
+                } else {
+                    android.content.pm.ActivityInfo receiver = resolved.activityInfo;
+                    targetState = "packageInstalled=true receiverResolved=true"
+                            + " receiver=" + receiver.packageName + "/" + receiver.name
+                            + " enabled=" + receiver.enabled
+                            + " exported=" + receiver.exported
+                            + " targetUid=" + receiver.applicationInfo.uid;
+                }
+            } catch (Throwable lookupError) {
+                targetState = "lookupFailed=" + lookupError.getClass().getName()
+                        + ":" + String.valueOf(lookupError.getMessage());
+            }
+
+            info("Moments receiver preflight: senderPackage=" + context.getPackageName()
+                    + " senderUser=" + context.getUserId()
+                    + " senderUid=" + Process.myUid()
+                    + " targetPackage=" + target.getPackageName()
+                    + " " + targetState);
+
+            // Ordered delivery lets the sender know when the receiver chain has
+            // completed; a normal sendBroadcast() only confirms enqueueing.
+            context.sendOrderedBroadcast(intent, null,
+                    new android.content.BroadcastReceiver() {
+                        @Override public void onReceive(Context receiverContext, Intent resultIntent) {
+                            info("Moments diagnostic ordered broadcast completed"
+                                    + " resultCode=" + getResultCode()
+                                    + " targetState=" + targetState);
+                        }
+                    }, null, android.app.Activity.RESULT_OK, null, null);
+            info("Moments diagnostic ordered broadcast queued");
             return;
         } catch (Throwable error) {
-            failure("Moments diagnostic broadcast failed", error);
+            failure("Moments diagnostic ordered broadcast failed", error);
         }
 
         // Messenger remains a fallback if the explicit broadcast cannot be sent.
