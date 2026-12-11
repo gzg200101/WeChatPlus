@@ -381,6 +381,7 @@ public final class WeChatAntiRecall extends XposedModule {
                 // declared API shape only; do not read model instances or post contents.
                 "hm4.p"
         };
+        installMomentsModelTimeProbe(loader, context);
         for (String className : candidates) {
             try {
                 Class<?> type = Class.forName(className, false, loader);
@@ -458,6 +459,59 @@ public final class WeChatAntiRecall extends XposedModule {
                 persistMomentsDiagnostic(context, "[朋友圈结构诊断] "
                         + className + " 不可读取：" + error.getClass().getSimpleName());
             }
+        }
+    }
+
+    /**
+     * Development-only read of the model's numeric time accessor while a timeline
+     * row is bound. The value is numeric metadata only; no post text or identity
+     * fields are accessed or persisted.
+     */
+    private void installMomentsModelTimeProbe(ClassLoader loader, Context context) {
+        try {
+            Class<?> footer = Class.forName(
+                    "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter",
+                    false, loader);
+            Class<?> model = Class.forName("hm4.p", false, loader);
+            Method bind = footer.getDeclaredMethod("f", model, boolean.class);
+            Method time = model.getDeclaredMethod("T0");
+            bind.setAccessible(true);
+            time.setAccessible(true);
+            hook(bind)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.dev.moments-model-time")
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            Object item = chain.getArg(1);
+                            if (item != null && model.isInstance(item)) {
+                                Object raw = time.invoke(item);
+                                if (raw instanceof Number) {
+                                    long value = ((Number) raw).longValue();
+                                    String unit = value >= 100000000000L ? "millis-or-large"
+                                            : value >= 1000000000L ? "seconds-or-small"
+                                            : "other";
+                                    persistMomentsDiagnostic(context,
+                                            "[朋友圈时间字段探针] T0返回数值=" + value
+                                                    + "，数值范围=" + unit);
+                                } else {
+                                    persistMomentsDiagnostic(context,
+                                            "[朋友圈时间字段探针] T0返回类型="
+                                                    + (raw == null ? "null" : raw.getClass().getName()));
+                                }
+                            }
+                        } catch (Throwable probeError) {
+                            persistMomentsDiagnostic(context,
+                                    "[朋友圈时间字段探针] 读取失败："
+                                            + probeError.getClass().getSimpleName());
+                        }
+                        return result;
+                    });
+            persistMomentsDiagnostic(context,
+                    "[朋友圈时间字段探针] 已挂接 Footer.f(hm4.p,boolean)，只读取 T0() 数值。");
+        } catch (Throwable error) {
+            persistMomentsDiagnostic(context,
+                    "[朋友圈时间字段探针] 挂接失败：" + error.getClass().getSimpleName());
         }
     }
 
