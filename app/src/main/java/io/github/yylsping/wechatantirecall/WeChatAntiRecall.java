@@ -513,8 +513,40 @@ public final class WeChatAntiRecall extends XposedModule {
                         return result;
                     });
 
+            // TimeLineObject.CreateTime is the first concrete timestamp candidate.
+            // Observe only its numeric setter values; never inspect post content or identity.
+            try {
+                Class<?> timeline = Class.forName(
+                        "com.tencent.mm.protocal.protobuf.TimeLineObject", false, loader);
+                Method timelineSetter = timeline.getDeclaredMethod("setCreateTime", int.class);
+                timelineSetter.setAccessible(true);
+                int[] timelineSetCalls = {0};
+                hook(timelineSetter)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.dev.moments-timeline-create-time-setter")
+                        .intercept(chain -> {
+                            Object result = chain.proceed();
+                            if (timelineSetCalls[0]++ < 30) {
+                                Object arg = chain.getArg(0);
+                                persistMomentsDiagnostic(context,
+                                        "[朋友圈时间字段探针] TimeLineObject.setCreateTime="
+                                                + (arg instanceof Number
+                                                        ? Integer.toString(((Number) arg).intValue())
+                                                        : "非数字")
+                                                + "，调用序号=" + timelineSetCalls[0]);
+                            }
+                            return result;
+                        });
+                persistMomentsDiagnostic(context,
+                        "[朋友圈时间字段探针] 已挂接 TimeLineObject.CreateTime 写入入口。");
+            } catch (Throwable timelineError) {
+                persistMomentsDiagnostic(context,
+                        "[朋友圈时间字段探针] TimeLineObject时间入口挂接失败："
+                                + timelineError.getClass().getSimpleName());
+            }
+
             persistMomentsDiagnostic(context,
-                    "[朋友圈时间字段探针] 已直接挂接 hm4.p.T0() 与 setCreateTime(int)，不依赖Footer绑定回调。");
+                    "[朋友圈时间字段探针] 已挂接 hm4.p.T0()、setCreateTime(int) 与 TimeLineObject 时间写入入口。");
         } catch (Throwable error) {
             persistMomentsDiagnostic(context,
                     "[朋友圈时间字段探针] 直接挂接失败：" + error.getClass().getSimpleName());
