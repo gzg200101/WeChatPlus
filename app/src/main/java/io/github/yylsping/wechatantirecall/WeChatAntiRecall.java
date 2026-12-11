@@ -476,7 +476,7 @@ public final class WeChatAntiRecall extends XposedModule {
                         @Override public void onReceive(Context receiverContext, Intent resultIntent) {
                             info("Moments diagnostic ordered broadcast completed"
                                     + " resultCode=" + getResultCode()
-                                    + " targetState=" + targetState);
+                                    + " targetState=" + targetStateForLog);
                         }
                     }, null, android.app.Activity.RESULT_OK, null, null);
             info("Moments diagnostic ordered broadcast queued");
