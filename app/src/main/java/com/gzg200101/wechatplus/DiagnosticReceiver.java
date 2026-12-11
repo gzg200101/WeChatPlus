@@ -43,6 +43,15 @@ public final class DiagnosticReceiver extends BroadcastReceiver {
                 + " acceptedWeChat=" + fromWeChat;
         LocalLog.appendDiagnostic(context, audit);
 
+        // Return an explicit acknowledgement through the ordered-broadcast result.
+        // The sender can now distinguish successful persistence from mere enqueueing.
+        Bundle ack = new Bundle();
+        ack.putBoolean("wechatplus_diagnostic_received", true);
+        ack.putString("wechatplus_diagnostic_status", "stored");
+        setResultCode(android.app.Activity.RESULT_OK);
+        setResultData("stored");
+        setResultExtras(ack);
+
         if (!fromWeChat) {
             LocalLog.appendDiagnostic(context,
                     "[广播接收检查] 已收到，但来源未能确认为微信；本条仅作为通道诊断，不作为朋友圈探针结果。");
