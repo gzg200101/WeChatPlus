@@ -432,13 +432,32 @@ public final class WeChatAntiRecall extends XposedModule {
     private void persistMomentsDiagnostic(Context context, String diagnostic) {
         if (context == null || diagnostic == null || diagnostic.isEmpty()) return;
 
+        // Preflight provider visibility in the actual host process before calling it.
+        // This distinguishes a missing per-user install/manifest registration from a
+        // provider-side rejection and records the exact process user for diagnosis.
+        final String authority = "com.gzg200101.wechatplus.dev.records";
+        try {
+            android.content.pm.ProviderInfo providerInfo =
+                    context.getPackageManager().resolveContentProvider(authority, 0);
+            info("Moments provider preflight: authority=" + authority
+                    + " resolved=" + (providerInfo != null)
+                    + " providerPackage=" + (providerInfo == null ? "null" : providerInfo.packageName)
+                    + " providerClass=" + (providerInfo == null ? "null" : providerInfo.name)
+                    + " providerUid=" + (providerInfo == null ? -1 : providerInfo.applicationInfo.uid)
+                    + " callerPackage=" + context.getPackageName()
+                    + " callerUid=" + android.os.Process.myUid()
+                    + " callerUser=" + android.os.UserHandle.myUserId());
+        } catch (Throwable lookupError) {
+            failure("Moments provider preflight lookup failed", lookupError);
+        }
+
         // Use the exported, write-only provider first. It returns an explicit
         // saved/error result and does not depend on a cross-process Service bind.
         try {
             Bundle extras = new Bundle();
             extras.putString("diagnostic", diagnostic);
             Bundle result = context.getContentResolver().call(
-                    Uri.parse("content://com.gzg200101.wechatplus.dev.records"),
+                    Uri.parse("content://" + authority),
                     "append_moments_diagnostic", null, extras);
             if (result != null && result.getBoolean("saved", false)) {
                 info("Moments diagnostic saved through provider");
