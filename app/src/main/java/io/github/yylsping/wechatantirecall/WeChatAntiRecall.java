@@ -447,7 +447,7 @@ public final class WeChatAntiRecall extends XposedModule {
                 android.content.pm.PackageInfo targetPackage =
                         context.getPackageManager().getPackageInfo(target.getPackageName(), 0);
                 android.content.pm.ResolveInfo resolved =
-                        context.getPackageManager().resolveReceiver(intent, 0);
+                        context.getPackageManager().queryBroadcastReceivers(intent, 0).stream().findFirst().orElse(null);
                 if (resolved == null || resolved.activityInfo == null) {
                     targetState = "packageInstalled=true receiverResolved=false";
                 } else {
@@ -464,7 +464,7 @@ public final class WeChatAntiRecall extends XposedModule {
             }
 
             info("Moments receiver preflight: senderPackage=" + context.getPackageName()
-                    + " senderUser=" + context.getUserId()
+                    + " senderUserId=" + (Process.myUid() / 100000)
                     + " senderUid=" + Process.myUid()
                     + " targetPackage=" + target.getPackageName()
                     + " " + targetState);
