@@ -513,6 +513,40 @@ public final class WeChatAntiRecall extends XposedModule {
                         return result;
                     });
 
+            // Read the parsed TimeLineObject from the timeline model accessor.
+            // Only the numeric CreateTime field is emitted; no post text or identity is read.
+            try {
+                Method timelineAccessor = model.getDeclaredMethod("i1");
+                timelineAccessor.setAccessible(true);
+                Field timelineCreateTime = Class.forName(
+                        "com.tencent.mm.protocal.protobuf.TimeLineObject", false, loader)
+                        .getDeclaredField("CreateTime");
+                timelineCreateTime.setAccessible(true);
+                int[] readCalls = {0};
+                hook(timelineAccessor)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.dev.moments-timeline-create-time-reader")
+                        .intercept(chain -> {
+                            Object value = chain.proceed();
+                            if (value != null && readCalls[0]++ < 40) {
+                                Object raw = timelineCreateTime.get(value);
+                                if (raw instanceof Number) {
+                                    persistMomentsDiagnostic(context,
+                                            "[朋友圈时间字段探针] 从hm4.p.i1读取CreateTime="
+                                                    + ((Number) raw).intValue()
+                                                    + "，读取序号=" + readCalls[0]);
+                                }
+                            }
+                            return value;
+                        });
+                persistMomentsDiagnostic(context,
+                        "[朋友圈时间字段探针] 已挂接 hm4.p.i1() 返回对象的 CreateTime 读取入口。");
+            } catch (Throwable readError) {
+                persistMomentsDiagnostic(context,
+                        "[朋友圈时间字段探针] CreateTime读取入口挂接失败："
+                                + readError.getClass().getSimpleName());
+            }
+
             // TimeLineObject.CreateTime is the first concrete timestamp candidate.
             // Observe only its numeric setter values; never inspect post content or identity.
             try {
