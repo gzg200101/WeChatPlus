@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -128,6 +129,7 @@ public class MainActivity extends Activity {
         addSwitch("保存本地记录", "local_record");
         addButton("查看本地记录", this::showLogs);
         addButton("查看朋友圈诊断信息", this::showLogs);
+        addButton("诊断通道自检", this::runDiagnosticSelfTest);
         addButton("清空本地记录", this::confirmClearLogs);
 
         addSection("快捷工具", "第一版先支持粘贴文本后复制或提取网址；微信聊天内长按快捷菜单会在后续版本单独接入。");
@@ -139,6 +141,28 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         footerParams.topMargin = dp(22);
         page.addView(footer, footerParams);
+    }
+
+    private void runDiagnosticSelfTest() {
+        try {
+            Bundle extras = new Bundle();
+            extras.putString("diagnostic",
+                    "[诊断自检] WeChatPlus 应用内 Provider 写入成功；若能看到此条，表示本地记录通道正常。");
+            Bundle result = getContentResolver().call(
+                    Uri.parse("content://" + getPackageName() + ".records"),
+                    "append_moments_diagnostic", null, extras);
+            if (result != null && result.getBoolean("saved", false)) {
+                Toast.makeText(this, "自检成功：本地写入通道正常", Toast.LENGTH_LONG).show();
+            } else {
+                String error = result == null ? "Provider 未返回结果"
+                        : result.getString("error", "未知原因");
+                Toast.makeText(this, "自检失败：" + error, Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable error) {
+            Toast.makeText(this, "自检异常：" + error.getClass().getSimpleName()
+                    + "：" + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+        showLogs();
     }
 
     private void showTextTools() {
