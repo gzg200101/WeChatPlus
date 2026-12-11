@@ -469,49 +469,52 @@ public final class WeChatAntiRecall extends XposedModule {
      */
     private void installMomentsModelTimeProbe(ClassLoader loader, Context context) {
         try {
-            Class<?> footer = Class.forName(
-                    "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter",
-                    false, loader);
             Class<?> model = Class.forName("hm4.p", false, loader);
-            Method bind = footer.getDeclaredMethod("f", model, boolean.class);
             Method time = model.getDeclaredMethod("T0");
-            bind.setAccessible(true);
+            Method createTime = model.getDeclaredMethod("setCreateTime", int.class);
             time.setAccessible(true);
-            hook(bind)
+            createTime.setAccessible(true);
+            int[] timeCalls = {0};
+            int[] setterCalls = {0};
+
+            hook(time)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("wechatplus.dev.moments-model-time")
+                    .setId("wechatplus.dev.moments-model-time-accessor")
                     .intercept(chain -> {
                         Object result = chain.proceed();
-                        try {
-                            Object item = chain.getArg(1);
-                            if (item != null && model.isInstance(item)) {
-                                Object raw = time.invoke(item);
-                                if (raw instanceof Number) {
-                                    long value = ((Number) raw).longValue();
-                                    String unit = value >= 100000000000L ? "millis-or-large"
-                                            : value >= 1000000000L ? "seconds-or-small"
-                                            : "other";
-                                    persistMomentsDiagnostic(context,
-                                            "[朋友圈时间字段探针] T0返回数值=" + value
-                                                    + "，数值范围=" + unit);
-                                } else {
-                                    persistMomentsDiagnostic(context,
-                                            "[朋友圈时间字段探针] T0返回类型="
-                                                    + (raw == null ? "null" : raw.getClass().getName()));
-                                }
-                            }
-                        } catch (Throwable probeError) {
+                        if (timeCalls[0]++ < 20) {
+                            String value = result instanceof Number
+                                    ? Long.toString(((Number) result).longValue())
+                                    : (result == null ? "null" : result.getClass().getName());
                             persistMomentsDiagnostic(context,
-                                    "[朋友圈时间字段探针] 读取失败："
-                                            + probeError.getClass().getSimpleName());
+                                    "[朋友圈时间字段探针] T0被调用，返回=" + value
+                                            + "，调用序号=" + timeCalls[0]);
                         }
                         return result;
                     });
+
+            hook(createTime)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.dev.moments-model-create-time-setter")
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        if (setterCalls[0]++ < 20) {
+                            Object arg = chain.getArg(0);
+                            persistMomentsDiagnostic(context,
+                                    "[朋友圈时间字段探针] setCreateTime被调用，参数="
+                                            + (arg instanceof Number
+                                                    ? Integer.toString(((Number) arg).intValue())
+                                                    : "非数字")
+                                            + "，调用序号=" + setterCalls[0]);
+                        }
+                        return result;
+                    });
+
             persistMomentsDiagnostic(context,
-                    "[朋友圈时间字段探针] 已挂接 Footer.f(hm4.p,boolean)，只读取 T0() 数值。");
+                    "[朋友圈时间字段探针] 已直接挂接 hm4.p.T0() 与 setCreateTime(int)，不依赖Footer绑定回调。");
         } catch (Throwable error) {
             persistMomentsDiagnostic(context,
-                    "[朋友圈时间字段探针] 挂接失败：" + error.getClass().getSimpleName());
+                    "[朋友圈时间字段探针] 直接挂接失败：" + error.getClass().getSimpleName());
         }
     }
 
