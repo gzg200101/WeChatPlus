@@ -8,6 +8,8 @@ import android.content.ContentValues;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.ServiceConnection;
+import android.os.IBinder;
 import android.os.Bundle;
 import android.os.Message;
 import android.os.Messenger;
@@ -36,6 +38,7 @@ import java.util.Map;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -179,8 +182,32 @@ public final class WeChatAntiRecall extends XposedModule {
     private volatile boolean momentsAdsEnabled = false;
     private volatile Context hostContext;
     private volatile Messenger companionMessenger;
-    private final java.util.concurrent.ConcurrentLinkedQueue<Bundle> pendingRecallRecords =
-            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private volatile boolean companionBound;
+    private final AtomicBoolean companionBindRequested = new AtomicBoolean(false);
+    private final ConcurrentLinkedQueue<Bundle> pendingRecallRecords = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<String> pendingMomentsDiagnostics = new ConcurrentLinkedQueue<>();
+    private final ServiceConnection companionConnection = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            companionMessenger = new Messenger(binder);
+            info("companion bridge connected: " + name.flattenToShortString());
+            flushPendingBridgeMessages();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            companionMessenger = null;
+            info("companion bridge disconnected: " + name.flattenToShortString());
+        }
+        @Override public void onBindingDied(ComponentName name) {
+            companionMessenger = null;
+            info("companion bridge binding died: " + name.flattenToShortString());
+            unbindCompanionBridge();
+            bindCompanionBridge();
+        }
+        @Override public void onNullBinding(ComponentName name) {
+            companionMessenger = null;
+            info("companion bridge returned null binding: " + name.flattenToShortString());
+            unbindCompanionBridge();
+        }
+    };
     private static final int MSG_APPEND_RECALL = 3;
     private volatile ReflectionCache reflection;
     private volatile ClassLoader timestampClassLoader;
@@ -236,6 +263,7 @@ public final class WeChatAntiRecall extends XposedModule {
         try {
             Context appContext = context.getApplicationContext();
             hostContext = appContext;
+            bindCompanionBridge();
             PackageInfo info = appContext.getPackageManager().getPackageInfo(TARGET_PACKAGE, 0);
             long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
                     ? info.getLongVersionCode() : info.versionCode;
@@ -311,22 +339,87 @@ public final class WeChatAntiRecall extends XposedModule {
         }
     }
 
-    private void persistMomentsDiagnostic(Context context, String diagnostic) {
-        if (context == null) return;
+    private void bindCompanionBridge() {
+        Context context = hostContext;
+        if (context == null || !companionBindRequested.compareAndSet(false, true)) return;
         try {
-            Bundle data = new Bundle();
-            data.putString("diagnostic", diagnostic);
-            android.net.Uri uri = android.net.Uri.parse(
-                    "content://com.gzg200101.wechatplus.dev.records");
-            Bundle saved = context.getContentResolver().call(
-                    uri, "append_moments_diagnostic", null, data);
-            if (saved == null || !saved.getBoolean("saved", false)) {
-                String reason = saved == null ? "provider_returned_null"
-                        : saved.getString("error", "save_rejected");
-                Log.w(TAG, "Moments diagnostic save failed: " + reason);
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName(
+                    "com.gzg200101.wechatplus.dev",
+                    "com.gzg200101.wechatplus.CompanionBridgeService"));
+            companionBound = context.bindService(intent, companionConnection, Context.BIND_AUTO_CREATE);
+            if (!companionBound) {
+                companionBindRequested.set(false);
+                failure("companion bridge bindService returned false", null);
+            } else {
+                info("companion bridge bind requested");
             }
         } catch (Throwable error) {
-            Log.e(TAG, "Moments diagnostic provider bridge failed", error);
+            companionBindRequested.set(false);
+            failure("companion bridge bindService failed", error);
+        }
+    }
+
+    private void unbindCompanionBridge() {
+        Context context = hostContext;
+        if (context != null && companionBound) {
+            try { context.unbindService(companionConnection); }
+            catch (Throwable error) { failure("companion bridge unbind failed", error); }
+        }
+        companionBound = false;
+        companionBindRequested.set(false);
+    }
+
+    private void flushPendingBridgeMessages() {
+        Messenger service = companionMessenger;
+        if (service == null) return;
+        String diagnostic;
+        while ((diagnostic = pendingMomentsDiagnostics.poll()) != null) {
+            try {
+                Message message = Message.obtain(null, 4);
+                Bundle data = new Bundle();
+                data.putString("diagnostic", diagnostic);
+                message.setData(data);
+                service.send(message);
+            } catch (Throwable error) {
+                pendingMomentsDiagnostics.offer(diagnostic);
+                failure("Moments diagnostic forwarding failed", error);
+                break;
+            }
+        }
+        Bundle record;
+        while ((record = pendingRecallRecords.poll()) != null) {
+            try {
+                Message message = Message.obtain(null, MSG_APPEND_RECALL);
+                message.setData(record);
+                service.send(message);
+            } catch (Throwable error) {
+                pendingRecallRecords.offer(record);
+                failure("queued recall record forwarding failed", error);
+                break;
+            }
+        }
+    }
+
+    private void persistMomentsDiagnostic(Context context, String diagnostic) {
+        if (context == null || diagnostic == null || diagnostic.isEmpty()) return;
+        Messenger service = companionMessenger;
+        if (service == null) {
+            if (pendingMomentsDiagnostics.size() < 32) pendingMomentsDiagnostics.offer(diagnostic);
+            bindCompanionBridge();
+            info("Moments diagnostic queued; waiting for companion bridge");
+            return;
+        }
+        try {
+            Message message = Message.obtain(null, 4);
+            Bundle data = new Bundle();
+            data.putString("diagnostic", diagnostic);
+            message.setData(data);
+            service.send(message);
+            info("Moments diagnostic forwarded through companion bridge");
+        } catch (Throwable error) {
+            pendingMomentsDiagnostics.offer(diagnostic);
+            failure("Moments diagnostic forwarding failed", error);
         }
     }
 
@@ -919,6 +1012,7 @@ public final class WeChatAntiRecall extends XposedModule {
         Messenger service = companionMessenger;
         if (service == null) {
             pendingRecallRecords.offer(data);
+            bindCompanionBridge();
             info("local recall record queued until companion bridge connects");
             return;
         }
