@@ -557,24 +557,26 @@ public final class WeChatAntiRecall extends XposedModule {
         }
         Object tag = view.getTag();
         if (tag != null) out.append(" tag=").append(tag.getClass().getName());
-        if (view instanceof TextView) {
-            // Match date/time formats, but never persist the actual post text.
-            CharSequence text = ((TextView) view).getText();
-            if (text != null) {
-                String value = text.toString().trim();
-                boolean secondLike = value.matches(".*(?:[0-2]?\\d:[0-5]\\d:[0-5]\\d).*");
-                boolean timeLike = secondLike
-                        || value.matches(".*(?:[0-2]?\\d:[0-5]\\d).*")
-                        || value.matches(".*(?:昨天|前天|\\d{1,2}月\\d{1,2}日).*");
-                if (timeLike) {
-                    timeLikeCount[0]++;
-                    out.append(" [time-like-label]");
-                }
-                if (secondLike) {
-                    secondLikeCount[0]++;
-                    out.append(" [second-like-label]");
-                }
+        out.append(" visibility=").append(view.getVisibility());
+        CharSequence candidateLabel = view instanceof TextView
+                ? ((TextView) view).getText() : view.getContentDescription();
+        if (candidateLabel != null) {
+            String value = candidateLabel.toString().trim();
+            boolean secondLike = value.matches(".*(?:[0-2]?\\d:[0-5]\\d:[0-5]\\d).*");
+            boolean timeLike = secondLike
+                    || value.matches(".*(?:[0-2]?\\d:[0-5]\\d).*")
+                    || value.matches(".*(?:昨天|前天|\\d{1,2}月\\d{1,2}日).*");
+            if (timeLike) {
+                timeLikeCount[0]++;
+                out.append(" [time-like-label]");
             }
+            if (secondLike) {
+                secondLikeCount[0]++;
+                out.append(" [second-like-label]");
+            }
+        }
+        if (!(view instanceof TextView) && view.getContentDescription() != null) {
+            out.append(" [has-content-description]");
         }
         out.append('\n');
         if (view instanceof ViewGroup) {
