@@ -445,8 +445,7 @@ public final class WeChatAntiRecall extends XposedModule {
                     + " providerClass=" + (providerInfo == null ? "null" : providerInfo.name)
                     + " providerUid=" + (providerInfo == null ? -1 : providerInfo.applicationInfo.uid)
                     + " callerPackage=" + context.getPackageName()
-                    + " callerUid=" + android.os.Process.myUid()
-                    + " callerUser=" + android.os.UserHandle.myUserId());
+                    + " callerUid=" + android.os.Process.myUid());
         } catch (Throwable lookupError) {
             failure("Moments provider preflight lookup failed", lookupError);
         }
