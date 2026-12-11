@@ -166,6 +166,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean momentsDisplayHookInstalled = new AtomicBoolean(false);
     private final Map<View, Boolean> momentsProbeRoots = Collections.synchronizedMap(new WeakHashMap<>());
     private final BoundedSet<String> momentsActivityLogged = new BoundedSet<>(40);
     private final Map<View, Boolean> timestampRoots = Collections.synchronizedMap(new WeakHashMap<>());
@@ -284,6 +285,7 @@ public final class WeChatAntiRecall extends XposedModule {
             // A failure in chat timestamp/reflection setup must not prevent diagnostics.
             try {
                 hookMomentsTimestampProbe(loader);
+                hookMomentsTimestampDisplay(loader);
             } catch (Throwable probeError) {
                 failure("Moments probe could not be installed", probeError);
             }
@@ -470,6 +472,61 @@ public final class WeChatAntiRecall extends XposedModule {
      * row is bound. The value is numeric metadata only; no post text or identity
      * fields are accessed or persisted.
      */
+    /**
+     * Add the verified Unix-second CreateTime to each bound Moments footer.
+     * Only the timestamp is read; post text and account identity are never accessed.
+     */
+    private void hookMomentsTimestampDisplay(ClassLoader loader) {
+        if (!momentsDisplayHookInstalled.compareAndSet(false, true)) return;
+        try {
+            Class<?> footer = Class.forName(
+                    "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter",
+                    false, loader);
+            Class<?> model = Class.forName("hm4.p", false, loader);
+            Class<?> wrapper = Class.forName("jm4.b", false, loader);
+            Class<?> recyclerAdapter = Class.forName("wx5.s0", false, loader);
+
+            Method bindModel = footer.getDeclaredMethod("f", footer, model, boolean.class);
+            bindModel.setAccessible(true);
+            hook(bindModel)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.moments.timestamp-display.bind-model")
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            MomentsTimestamp.bind(chain.getArg(0), chain.getArg(1), loader);
+                        } catch (Throwable error) {
+                            info("Moments timestamp bind-model skipped: "
+                                    + error.getClass().getSimpleName());
+                        }
+                        return result;
+                    });
+
+            Method bindWrapper = footer.getDeclaredMethod(
+                    "j", recyclerAdapter, wrapper, int.class, int.class);
+            bindWrapper.setAccessible(true);
+            hook(bindWrapper)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.moments.timestamp-display.bind-wrapper")
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            Object target = chain.getThisObject();
+                            if (!(target instanceof View)) target = chain.getArg(0);
+                            MomentsTimestamp.bind(target, chain.getArg(1), loader);
+                        } catch (Throwable error) {
+                            info("Moments timestamp bind-wrapper skipped: "
+                                    + error.getClass().getSimpleName());
+                        }
+                        return result;
+                    });
+            info("Moments timestamp display hooks installed for WeChat 8.0.80");
+        } catch (Throwable error) {
+            momentsDisplayHookInstalled.set(false);
+            failure("Moments timestamp display hook unavailable", error);
+        }
+    }
+
     private void installMomentsModelTimeProbe(ClassLoader loader, Context context) {
         try {
             Class<?> model = Class.forName("hm4.p", false, loader);
