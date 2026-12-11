@@ -377,9 +377,12 @@ public final class WeChatAntiRecall extends XposedModule {
         String[] candidates = {
                 "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemHeader",
                 "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter",
-                // The Footer's jm4.b reference contains an hm4.p field. Inspect its
-                // declared API shape only; do not read model instances or post contents.
-                "hm4.p"
+                // Inspect the model and its backing WeChat storage/protobuf types.
+                // Only method and field signatures are recorded; no post data is read.
+                "hm4.p",
+                "com.tencent.mm.plugin.sns.storage.SnsInfo",
+                "com.tencent.mm.protocal.protobuf.SnsObject",
+                "com.tencent.mm.protocal.protobuf.TimeLineObject"
         };
         installMomentsModelTimeProbe(loader, context);
         for (String className : candidates) {
