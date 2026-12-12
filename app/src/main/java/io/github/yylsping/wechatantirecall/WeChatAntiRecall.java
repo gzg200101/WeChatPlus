@@ -309,6 +309,8 @@ public final class WeChatAntiRecall extends XposedModule {
         int longPressHooks = 0;
         int popupHooks = 0;
         try {
+            ChatMomentsShare.setLogger(message -> info("[ChatMomentsShare] " + message));
+            info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
             installBubbleBindProbe(hostClassLoader);
 
             for (Method candidate : View.class.getDeclaredMethods()) {
