@@ -292,6 +292,29 @@ public final class WeChatAntiRecall extends XposedModule {
     private void installWindowLifecycleProbe() {
         if (!windowLifecycleProbeInstalled.compareAndSet(false, true)) return;
         try {
+            // Observe real user clicks only inside the known long-press popup.
+            // The original performClick implementation is always called unchanged.
+            try {
+                Method performClick = View.class.getDeclaredMethod("performClick");
+                performClick.setAccessible(true);
+                hook(performClick)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.share.popup.performClick")
+                        .intercept(chain -> {
+                            Object receiver = chain.getThisObject();
+                            if (receiver instanceof View) {
+                                String description = ShareUiProbe.describePopupMenuClick(
+                                        (View) receiver);
+                                if (description != null) info(description);
+                            }
+                            return chain.proceed();
+                        });
+                info("[ShareProbe] popup menu click observer installed");
+            } catch (Throwable clickHookError) {
+                info("[ShareProbe] popup menu click observer unavailable: "
+                        + clickHookError.getClass().getName());
+            }
+
             Class<?> manager = Class.forName("android.view.WindowManagerGlobal");
             int hooked = 0;
             for (Method candidate : manager.getDeclaredMethods()) {
