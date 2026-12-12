@@ -422,11 +422,12 @@ public final class WeChatAntiRecall extends XposedModule {
                         info("[ChatMomentsShare] RecyclerView holder type unavailable: " + adapterName);
                         continue;
                     }
+                    final Class<?> boundHolderClass = holderClass;
                     for (Method candidate : adapterClass.getDeclaredMethods()) {
                         Class<?>[] params = candidate.getParameterTypes();
                         if (!"bindViewHolder".equals(candidate.getName())
                                 || params.length != 2
-                                || !params[0].equals(holderClass)
+                                || !params[0].equals(boundHolderClass)
                                 || params[1] != int.class
                                 || Modifier.isStatic(candidate.getModifiers())) continue;
                         try {
@@ -444,7 +445,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                             int position = ((Number) chain.getArg(1)).intValue();
                                             Object itemView = null;
                                             try {
-                                                Field field = holderClass.getField("itemView");
+                                                Field field = boundHolderClass.getField("itemView");
                                                 itemView = field.get(holder);
                                             } catch (Throwable ignored) {
                                                 try {
