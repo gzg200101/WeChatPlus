@@ -396,63 +396,68 @@ public final class WeChatAntiRecall extends XposedModule {
         hostClassLoader = loader;
         if (!bubbleBindProbeInstalled.compareAndSet(false, true)) return;
         try {
-            Class<?> bubbleClass = Class.forName(
-                    "com.tencent.mm.ui.widget.MMNeat7extView", false, loader);
+            // WeChat 8.0.80 renders chat bubbles through MVVM item views.
+            // Observe method signatures and runtime argument TYPES only; never read
+            // message contents, IDs, talkers, or field values.
+            Class<?> mvvmView = Class.forName(
+                    "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView",
+                    false, loader);
             int hooked = 0;
-            for (Class<?> current = bubbleClass; current != null; current = current.getSuperclass()) {
+            int inspected = 0;
+            for (Class<?> current = mvvmView;
+                    current != null && current != View.class
+                            && !current.getName().startsWith("android.");
+                    current = current.getSuperclass()) {
                 for (Method candidate : current.getDeclaredMethods()) {
-                    if (!"setText".equals(candidate.getName())) continue;
-                    if (candidate.getReturnType() != void.class) continue;
+                    if (inspected++ >= 60) break;
+                    if (Modifier.isStatic(candidate.getModifiers())
+                            || candidate.getReturnType() != void.class
+                            || candidate.getParameterCount() == 0) continue;
                     try {
                         candidate.setAccessible(true);
+                        final String methodSignature = current.getName() + "#"
+                                + candidate.getName() + "/" + candidate.getParameterCount();
+                        final int[] logged = {0};
                         hook(candidate)
                                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                .setId("wechatplus.chatmoments.bind-probe."
-                                        + current.getName() + "." + candidate.getParameterCount())
+                                .setId("wechatplus.chatmoments.mvvm-bind."
+                                        + current.getName() + "." + candidate.getName()
+                                        + "." + candidate.getParameterCount())
                                 .intercept(chain -> {
                                     Object result = chain.proceed();
                                     Object receiver = chain.getThisObject();
-                                    if (bubbleClass.isInstance(receiver)
-                                            && receiver instanceof View
-                                            && ((View) receiver).isAttachedToWindow()) {
-                                        View view = (View) receiver;
-                                        StringBuilder trace = new StringBuilder(
-                                                "[ChatMomentsShare][bind-probe] bubble=")
-                                                .append(view.getClass().getName());
-                                        ViewParent parent = view.getParent();
-                                        for (int depth = 0; parent instanceof View && depth < 5; depth++) {
-                                            trace.append(" parent").append(depth).append("=")
-                                                    .append(parent.getClass().getName());
-                                            parent = parent.getParent();
+                                    if (receiver instanceof View
+                                            && ((View) receiver).isAttachedToWindow()
+                                            && logged[0]++ < 3) {
+                                        StringBuilder line = new StringBuilder(
+                                                "[ChatMomentsShare][mvvm-bind-probe] method=")
+                                                .append(methodSignature);
+                                        for (int i = 0; i < candidate.getParameterCount(); i++) {
+                                            Object arg = chain.getArg(i);
+                                            line.append(" arg").append(i).append("=")
+                                                    .append(arg == null ? "null"
+                                                            : arg.getClass().getName());
                                         }
-                                        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
-                                        int added = 0;
-                                        for (StackTraceElement frame : stack) {
-                                            String name = frame.getClassName();
-                                            if (name.startsWith("java.lang.Thread")
-                                                    || name.startsWith("io.github.yylsping")
-                                                    || name.startsWith("de.robv.android.xposed")) continue;
-                                            trace.append(" caller").append(added++).append("=")
-                                                    .append(name).append("#").append(frame.getMethodName());
-                                            if (added >= 8) break;
-                                        }
-                                        Log.i(TAG, trace.toString());
+                                        Log.i(TAG, line.toString());
                                     }
                                     return result;
                                 });
                         hooked++;
                     } catch (Throwable hookError) {
-                        info("[ChatMomentsShare] bind probe hook skipped: "
-                                + candidate.getName() + "/" + candidate.getParameterCount()
-                                + " " + hookError.getClass().getSimpleName());
+                        info("[ChatMomentsShare] MVVM probe hook skipped: "
+                                + candidate.getName() + "/"
+                                + candidate.getParameterCount() + " "
+                                + hookError.getClass().getSimpleName());
                     }
                 }
+                if (inspected >= 60) break;
             }
-            info("[ChatMomentsShare] bubble bind probe installed: hookedSetText=" + hooked
-                    + " class=" + bubbleClass.getName());
+            info("[ChatMomentsShare] MVVM binding probe installed: hookedMethods="
+                    + hooked + " inspectedMethods=" + inspected
+                    + " class=" + mvvmView.getName());
         } catch (Throwable error) {
             bubbleBindProbeInstalled.set(false);
-            info("[ChatMomentsShare] bubble bind probe unavailable: "
+            info("[ChatMomentsShare] MVVM binding probe unavailable: "
                     + error.getClass().getSimpleName());
         }
     }
