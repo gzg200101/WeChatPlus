@@ -265,8 +265,13 @@ public final class WeChatAntiRecall extends XposedModule {
                     .setId("wechat-antirecall.application-attach")
                     .intercept(chain -> {
                         Object result = chain.proceed();
-                        Context context = (Context) chain.getArg(0);
-                        installBusinessHooks(context, param.getClassLoader());
+                        // Application.attach is an instance method. Use its receiver:
+                        // Context.getApplicationContext() may still be null while makeApplication()
+                        // is inside attach(), before LoadedApk publishes the Application instance.
+                        Object receiver = chain.getThisObject();
+                        Context attachContext = receiver instanceof Context
+                                ? (Context) receiver : (Context) chain.getArg(0);
+                        installBusinessHooks(attachContext, param.getClassLoader());
                         return result;
                     });
             info("deterministic attach boundary armed; no delayed protection window");
@@ -278,7 +283,14 @@ public final class WeChatAntiRecall extends XposedModule {
     private void installBusinessHooks(Context context, ClassLoader loader) {
         if (!businessHooksInstalled.compareAndSet(false, true)) return;
         try {
-            Context appContext = context.getApplicationContext();
+            // The Application receiver is already initialized by attachBaseContext().
+            // Prefer it directly; its getApplicationContext() can be null until
+            // LoadedApk.makeApplication() returns from Application.attach().
+            Context appContext = context instanceof Application
+                    ? context : context.getApplicationContext();
+            if (appContext == null) {
+                throw new IllegalStateException("WeChat Application context is unavailable after attach");
+            }
             hostContext = appContext;
             try {
                 if (appContext instanceof Application) {
