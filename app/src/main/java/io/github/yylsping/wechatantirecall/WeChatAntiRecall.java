@@ -310,7 +310,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                     Object first = chain.getArg(0);
                                     if (first instanceof View) {
                                         int type = -1;
-                                        if (chain.getArgs().length > 1
+                                        if (parameters.length > 1
                                                 && chain.getArg(1) instanceof android.view.WindowManager.LayoutParams) {
                                             type = ((android.view.WindowManager.LayoutParams) chain.getArg(1)).type;
                                         }
