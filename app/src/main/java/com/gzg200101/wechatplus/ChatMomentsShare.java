@@ -78,7 +78,7 @@ public final class ChatMomentsShare {
         if (source == null) return;
         try {
             TextView candidate = findSelectedBubbleText(source);
-            if (candidate == null) candidate = findBestTextInTree(source, new TextView[]{null}, new int[]{0});
+            if (candidate == null) candidate = findBestTextInTree(source, new TextView[]{null}, new int[]{-1}, new int[]{0});
             if (candidate == null) {
                 android.util.Log.d(TAG, via + " contains no eligible text view; root="
                         + source.getClass().getName());
@@ -274,9 +274,8 @@ public final class ChatMomentsShare {
      * Fallback for WeChat builds where the pressed row/anchor is not itself the
      * MMNeat7extView. Prefer the longest visible non-menu TextView in that row.
      */
-    private static TextView findBestTextInTree(View view, TextView[] best, int[] bestScore) {
-        if (view == null || bestScore[0] > 500) return best[0];
-        bestScore[0]++;
+    private static TextView findBestTextInTree(View view, TextView[] best, int[] bestScore, int[] visited) {
+        if (view == null || visited[0]++ > 500) return best[0];
         if (view instanceof TextView && view.getVisibility() == View.VISIBLE) {
             TextView textView = (TextView) view;
             CharSequence raw = textView.getText();
@@ -294,7 +293,7 @@ public final class ChatMomentsShare {
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                findBestTextInTree(group.getChildAt(i), best, bestScore);
+                findBestTextInTree(group.getChildAt(i), best, bestScore, visited);
             }
         }
         return best[0];
