@@ -392,71 +392,95 @@ public final class WeChatAntiRecall extends XposedModule {
      */
     private volatile ClassLoader hostClassLoader;
 
+    private final BoundedSet<String> recyclerBindLogged = new BoundedSet<>(160);
+
+    /**
+     * Read-only probe at RecyclerView.Adapter.bindViewHolder, the common final
+     * binding boundary for RecyclerView-backed chat and favorites lists. It logs
+     * adapter/holder/itemView class names and positions only; no message data.
+     */
     private void installBubbleBindProbe(ClassLoader loader) {
         hostClassLoader = loader;
         if (!bubbleBindProbeInstalled.compareAndSet(false, true)) return;
+        int hooked = 0;
+        String[] adapterNames = {
+                "androidx.recyclerview.widget.RecyclerView$Adapter",
+                "android.support.v7.widget.RecyclerView$Adapter"
+        };
         try {
-            // WeChat 8.0.80 renders chat bubbles through MVVM item views.
-            // Observe method signatures and runtime argument TYPES only; never read
-            // message contents, IDs, talkers, or field values.
-            Class<?> mvvmView = Class.forName(
-                    "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView",
-                    false, loader);
-            int hooked = 0;
-            int inspected = 0;
-            for (Class<?> current = mvvmView;
-                    current != null && current != View.class
-                            && !current.getName().startsWith("android.");
-                    current = current.getSuperclass()) {
-                for (Method candidate : current.getDeclaredMethods()) {
-                    if (inspected++ >= 60) break;
-                    if (Modifier.isStatic(candidate.getModifiers())
-                            || candidate.getReturnType() != void.class
-                            || candidate.getParameterCount() == 0) continue;
-                    try {
-                        candidate.setAccessible(true);
-                        final String methodSignature = current.getName() + "#"
-                                + candidate.getName() + "/" + candidate.getParameterCount();
-                        final int[] logged = {0};
-                        hook(candidate)
-                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                .setId("wechatplus.chatmoments.mvvm-bind."
-                                        + current.getName() + "." + candidate.getName()
-                                        + "." + candidate.getParameterCount())
-                                .intercept(chain -> {
-                                    Object result = chain.proceed();
-                                    Object receiver = chain.getThisObject();
-                                    if (receiver != null && logged[0]++ < 3) {
-                                        StringBuilder line = new StringBuilder(
-                                                "[ChatMomentsShare][mvvm-bind-probe] receiver=")
-                                                .append(receiver.getClass().getName())
-                                                .append(" method=").append(methodSignature);
-                                        for (int i = 0; i < candidate.getParameterCount(); i++) {
-                                            Object arg = chain.getArg(i);
-                                            line.append(" arg").append(i).append("=")
-                                                    .append(arg == null ? "null"
-                                                            : arg.getClass().getName());
-                                        }
-                                        Log.i(TAG, line.toString());
-                                    }
-                                    return result;
-                                });
-                        hooked++;
-                    } catch (Throwable hookError) {
-                        info("[ChatMomentsShare] MVVM probe hook skipped: "
-                                + candidate.getName() + "/"
-                                + candidate.getParameterCount() + " "
-                                + hookError.getClass().getSimpleName());
+            for (String adapterName : adapterNames) {
+                try {
+                    Class<?> adapterClass = Class.forName(adapterName, false, loader);
+                    Class<?> holderClass = null;
+                    for (Class<?> nested : adapterClass.getDeclaringClass().getDeclaredClasses()) {
+                        if ("ViewHolder".equals(nested.getSimpleName())) {
+                            holderClass = nested;
+                            break;
+                        }
                     }
+                    if (holderClass == null) {
+                        info("[ChatMomentsShare] RecyclerView holder type unavailable: " + adapterName);
+                        continue;
+                    }
+                    for (Method candidate : adapterClass.getDeclaredMethods()) {
+                        Class<?>[] params = candidate.getParameterTypes();
+                        if (!"bindViewHolder".equals(candidate.getName())
+                                || params.length != 2
+                                || !params[0].equals(holderClass)
+                                || params[1] != int.class
+                                || Modifier.isStatic(candidate.getModifiers())) continue;
+                        try {
+                            candidate.setAccessible(true);
+                            hook(candidate)
+                                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                    .setId("wechatplus.chatmoments.recycler-bind."
+                                            + adapterName.replace('$', '.') + "."
+                                            + candidate.getParameterCount())
+                                    .intercept(chain -> {
+                                        Object result = chain.proceed();
+                                        try {
+                                            Object adapter = chain.getThisObject();
+                                            Object holder = chain.getArg(0);
+                                            int position = ((Number) chain.getArg(1)).intValue();
+                                            Object itemView = null;
+                                            try {
+                                                Field field = holderClass.getField("itemView");
+                                                itemView = field.get(holder);
+                                            } catch (Throwable ignored) {
+                                                try {
+                                                    Method getter = holder.getClass().getMethod("getItemView");
+                                                    itemView = getter.invoke(holder);
+                                                } catch (Throwable ignoredAgain) { }
+                                            }
+                                            String line = "[ChatMomentsShare][recycler-bind] adapter="
+                                                    + (adapter == null ? "null" : adapter.getClass().getName())
+                                                    + " holder=" + (holder == null ? "null" : holder.getClass().getName())
+                                                    + " itemView=" + (itemView == null ? "unknown" : itemView.getClass().getName())
+                                                    + " position=" + position;
+                                            if (recyclerBindLogged.add(line.substring(0, line.indexOf(" position=")))) {
+                                                Log.i(TAG, line);
+                                            }
+                                        } catch (Throwable probeError) {
+                                            Log.w(TAG, "[ChatMomentsShare] recycler bind probe skipped: "
+                                                    + probeError.getClass().getSimpleName());
+                                        }
+                                        return result;
+                                    });
+                            hooked++;
+                        } catch (Throwable hookError) {
+                            info("[ChatMomentsShare] RecyclerView bind hook skipped: "
+                                    + hookError.getClass().getSimpleName());
+                        }
+                    }
+                } catch (ClassNotFoundException absent) {
+                    info("[ChatMomentsShare] RecyclerView adapter not present: " + adapterName);
                 }
-                if (inspected >= 60) break;
             }
-            info("[ChatMomentsShare] MVVM binding probe installed: hookedMethods="
-                    + hooked + " inspectedMethods=" + inspected
-                    + " class=" + mvvmView.getName());
+            info("[ChatMomentsShare] RecyclerView binding probe installed: hookedMethods="
+                    + hooked + " (chat/favorites view types only; content omitted)");
         } catch (Throwable error) {
             bubbleBindProbeInstalled.set(false);
-            info("[ChatMomentsShare] MVVM binding probe unavailable: "
+            info("[ChatMomentsShare] RecyclerView binding probe unavailable: "
                     + error.getClass().getSimpleName());
         }
     }
