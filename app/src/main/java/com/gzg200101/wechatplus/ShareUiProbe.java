@@ -214,6 +214,20 @@ public final class ShareUiProbe {
                                 .append(drawable == null ? "null" : drawable.getClass().getName())
                                 .append('}');
                     }
+                    // Read labels only from the two known text IDs used by the
+                    // long-press PopupWindow menu. Never read arbitrary TextViews
+                    // or text from the Activity/chat content tree.
+                    if (root.getClass().getName().equals("android.widget.PopupWindow$PopupDecorView")
+                            && windowType == 1000
+                            && view instanceof android.widget.TextView
+                            && ("szw".equals(resourceName) || "ju0".equals(resourceName))) {
+                        CharSequence label = ((android.widget.TextView) view).getText();
+                        if (label != null) {
+                            String safeLabel = label.toString().replaceAll("[\\r\\n\\t]+", " ").trim();
+                            if (safeLabel.length() > 80) safeLabel = safeLabel.substring(0, 80);
+                            candidates.append("{menuLabel=").append(safeLabel).append('}');
+                        }
+                    }
                     reported++;
                 }
                 if (view instanceof ViewGroup && item.depth < 18) {
