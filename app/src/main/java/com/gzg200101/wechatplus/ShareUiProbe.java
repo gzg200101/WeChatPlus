@@ -142,7 +142,10 @@ public final class ShareUiProbe {
 
                 String className = view.getClass().getName();
                 String resourceName = resourceName(activity, view.getId());
+                // ChattingListView is a WeChat-specific list widget and may not
+                // inherit from Android ListView or RecyclerView. Inspect it explicitly.
                 if (className.contains("RecyclerView")
+                        || className.contains("ChattingListView")
                         || view instanceof android.widget.ListView) {
                     String adapterInfo = inspectAdapter(view);
                     if (!adapterInfo.isEmpty()) {
