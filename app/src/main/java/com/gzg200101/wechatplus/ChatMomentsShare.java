@@ -89,6 +89,26 @@ public final class ChatMomentsShare {
         }
     }
 
+    /** Capture directly from the actual WeChat message text view receiving touch. */
+    public static void onBubbleTouch(View target, MotionEvent event) {
+        if (target == null || event == null
+                || event.getActionMasked() != MotionEvent.ACTION_DOWN
+                || !BUBBLE_CLASS.equals(target.getClass().getName())
+                || !(target instanceof TextView)) return;
+        try {
+            CharSequence raw = ((TextView) target).getText();
+            String value = raw == null ? "" : raw.toString().trim();
+            if (value.isEmpty()) return;
+            selectedValue = value;
+            selectedAt = SystemClock.uptimeMillis();
+            diagnostic("exact message bubble cached from its own dispatchTouchEvent length="
+                    + value.length());
+        } catch (Throwable error) {
+            diagnostic("exact bubble touch capture skipped kind="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     private static TextView findBubbleAtScreenPoint(View view, int x, int y, int[] visited) {
         if (view == null || visited[0]++ > 2500 || view.getVisibility() != View.VISIBLE) return null;
         int[] location = new int[2];
