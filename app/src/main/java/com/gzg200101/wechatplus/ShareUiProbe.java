@@ -167,6 +167,66 @@ public final class ShareUiProbe {
                 || view.isLongClickable();
     }
 
+    /**
+     * Read-only inspection for non-Activity window roots (for example PopupWindow
+     * and attached dialog windows observed at WindowManagerGlobal.addView).
+     * Only class/resource identifiers and interaction flags are recorded.
+     */
+    public static void inspectWindowRoot(View root, String event, int windowType, Logger logger) {
+        if (root == null) return;
+        try {
+            ArrayDeque<PendingView> queue = new ArrayDeque<>();
+            queue.add(new PendingView(root, 0));
+            StringBuilder candidates = new StringBuilder();
+            int visited = 0;
+            int reported = 0;
+            while (!queue.isEmpty() && visited < 260) {
+                PendingView item = queue.removeFirst();
+                View view = item.view;
+                if (view == null) continue;
+                visited++;
+                String className = view.getClass().getName();
+                String resourceName = resourceName(view, view.getId());
+                if (isInteresting(className, resourceName, view) && reported < 35) {
+                    if (candidates.length() > 0) candidates.append('|');
+                    candidates.append(className);
+                    if (!resourceName.isEmpty()) candidates.append('#').append(resourceName);
+                    if (view.isClickable()) candidates.append("[C]");
+                    if (view.isLongClickable()) candidates.append("[L]");
+                    if (view.getVisibility() != View.VISIBLE) candidates.append("[hidden]");
+                    candidates.append("@d").append(item.depth);
+                    reported++;
+                }
+                if (view instanceof ViewGroup && item.depth < 18) {
+                    ViewGroup group = (ViewGroup) view;
+                    int children = group.getChildCount();
+                    for (int i = 0; i < children; i++) {
+                        View child = group.getChildAt(i);
+                        if (child != null) queue.addLast(new PendingView(child, item.depth + 1));
+                    }
+                }
+            }
+            String message = "[ShareProbe] window-root event=" + event
+                    + " type=" + windowType
+                    + " root=" + root.getClass().getName()
+                    + " scanned=" + visited
+                    + " truncated=" + (!queue.isEmpty())
+                    + " candidates=" + candidates;
+            info(logger, message);
+        } catch (Throwable error) {
+            warn(logger, "[ShareProbe] window-root inspection failed", error);
+        }
+    }
+
+    private static String resourceName(View view, int id) {
+        if (id == View.NO_ID) return "";
+        try {
+            return view.getResources().getResourceEntryName(id);
+        } catch (Throwable ignored) {
+            return "id" + id;
+        }
+    }
+
     private static String resourceName(Activity activity, int id) {
         if (id == View.NO_ID) return "";
         try {
