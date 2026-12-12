@@ -19,12 +19,14 @@ import java.util.WeakHashMap;
  */
 public final class ShareUiProbe {
     private static final String TAG = "WeChatShareProbe";
-    private static final int MAX_NODES = 90;
+    private static final int MAX_NODES = 140;
     private static final int MAX_CHANGES_PER_WINDOW = 10;
     private static final Map<View, String> LAST_SIGNATURE =
             Collections.synchronizedMap(new WeakHashMap<View, String>());
     private static final Map<View, Integer> CHANGE_COUNTS =
             Collections.synchronizedMap(new WeakHashMap<View, Integer>());
+    private static final Map<View, Boolean> ATTACHED_ROOTS =
+            Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
 
     public interface Logger {
         void log(String message);
@@ -44,20 +46,31 @@ public final class ShareUiProbe {
                     String name = activity.getClass().getName();
                     info(logger, "[ShareProbe] resumed Activity=" + name);
                     String lower = name.toLowerCase(java.util.Locale.ROOT);
-                    if (!(lower.contains("chat") || lower.contains("favorite")
+                    // WeChat 8.0.80 keeps chat pages inside LauncherUI instead of
+                    // resuming a dedicated ChattingUI Activity. Track LauncherUI too.
+                    boolean targetActivity = name.equals("com.tencent.mm.ui.LauncherUI")
+                            || lower.contains("chat") || lower.contains("favorite")
                             || lower.contains("fav") || lower.contains("collect")
-                            || lower.contains("sns"))) {
-                        return;
-                    }
+                            || lower.contains("sns");
+                    if (!targetActivity) return;
                     if (activity.getWindow() == null) return;
                     final View decor = activity.getWindow().getDecorView();
-                    if (decor == null || decor.getViewTreeObserver() == null) return;
-                    decor.getViewTreeObserver().addOnGlobalLayoutListener(
-                            new ViewTreeObserver.OnGlobalLayoutListener() {
-                        @Override public void onGlobalLayout() {
-                            inspect(activity, decor, logger);
+                    if (decor == null) return;
+                    // Activity may resume repeatedly; install one listener per decor root.
+                    if (ATTACHED_ROOTS.put(decor, Boolean.TRUE) == null) {
+                        ViewTreeObserver observer = decor.getViewTreeObserver();
+                        if (observer == null || !observer.isAlive()) {
+                            ATTACHED_ROOTS.remove(decor);
+                            return;
                         }
-                    });
+                        observer.addOnGlobalLayoutListener(
+                                new ViewTreeObserver.OnGlobalLayoutListener() {
+                            @Override public void onGlobalLayout() {
+                                inspect(activity, decor, logger);
+                            }
+                        });
+                        info(logger, "[ShareProbe] layout listener attached Activity=" + name);
+                    }
                     decor.post(() -> inspect(activity, decor, logger));
                 } catch (Throwable error) {
                     warn(logger, "[ShareProbe] lifecycle probe failed", error);
