@@ -914,6 +914,8 @@ public final class WeChatAntiRecall extends XposedModule {
             Class<?> wrapper = Class.forName("jm4.b", false, loader);
             Class<?> recyclerAdapter = Class.forName("wx5.s0", false, loader);
 
+            // Keep the two known footer entry points, but do not assume that
+            // WeChat actually calls them on every timeline layout.
             Method bindModel = footer.getDeclaredMethod("f", footer, model, boolean.class);
             bindModel.setAccessible(true);
             hook(bindModel)
@@ -948,11 +950,126 @@ public final class WeChatAntiRecall extends XposedModule {
                         }
                         return result;
                     });
-            info("Moments timestamp display hooks installed for WeChat 8.0.80");
+
+            // The previous footer hooks were confirmed not to run on the
+            // ImproveSnsTimelineUI screen. Hook the adapter's real item-binding
+            // methods that receive the same bound model/wrapper instead, then
+            // locate that item's footer in the holder/RecyclerView hierarchy.
+            int adapterHooks = 0;
+            for (Method candidate : recyclerAdapter.getDeclaredMethods()) {
+                Class<?>[] parameters = candidate.getParameterTypes();
+                int modelIndex = -1;
+                for (int i = 0; i < parameters.length; i++) {
+                    if (parameters[i] == wrapper || parameters[i] == model) {
+                        modelIndex = i;
+                        break;
+                    }
+                }
+                if (modelIndex < 0) continue;
+                try {
+                    candidate.setAccessible(true);
+                    final int boundModelIndex = modelIndex;
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.moments.timestamp-display.adapter."
+                                    + candidate.getName() + "." + candidate.getParameterCount()
+                                    + "." + modelIndex)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                try {
+                                    Object boundModel = chain.getArg(boundModelIndex);
+                                    bindTimestampFromCandidate(chain.getThisObject(),
+                                            boundModel, loader);
+                                    for (int i = 0; i < candidate.getParameterCount(); i++) {
+                                        if (i != boundModelIndex) {
+                                            bindTimestampFromCandidate(chain.getArg(i),
+                                                    boundModel, loader);
+                                        }
+                                    }
+                                } catch (Throwable error) {
+                                    info("Moments adapter timestamp bind skipped: "
+                                            + error.getClass().getSimpleName());
+                                }
+                                return result;
+                            });
+                    adapterHooks++;
+                } catch (Throwable hookError) {
+                    info("Moments adapter method hook skipped: "
+                            + candidate.getName() + "/"
+                            + candidate.getParameterCount() + " "
+                            + hookError.getClass().getSimpleName());
+                }
+            }
+            info("Moments timestamp display hooks installed; adapter model hooks="
+                    + adapterHooks + " for WeChat 8.0.80");
         } catch (Throwable error) {
             momentsDisplayHookInstalled.set(false);
             failure("Moments timestamp display hook unavailable", error);
         }
+    }
+
+    /** Find the bound timeline footer from a holder, row, or adapter argument. */
+    private void bindTimestampFromCandidate(Object candidate, Object modelOrWrapper,
+                                            ClassLoader loader) {
+        View root = findViewRoot(candidate);
+        if (root == null) return;
+        ViewGroup footer = findMomentsFooter(root, new int[]{0});
+        if (footer == null) {
+            View current = root;
+            for (int level = 0; current != null && level < 12; level++) {
+                if (current instanceof ViewGroup
+                        && "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter"
+                                .equals(current.getClass().getName())) {
+                    footer = (ViewGroup) current;
+                    break;
+                }
+                android.view.ViewParent parent = current.getParent();
+                current = parent instanceof View ? (View) parent : null;
+            }
+        }
+        if (footer != null) {
+            MomentsTimestamp.bind(footer, modelOrWrapper, loader);
+        }
+    }
+
+    /** Resolve a View directly or through a small holder object's View fields. */
+    private View findViewRoot(Object candidate) {
+        if (candidate instanceof View) return (View) candidate;
+        if (candidate == null) return null;
+        Class<?> type = candidate.getClass();
+        int inspected = 0;
+        while (type != null && type != Object.class && inspected < 32) {
+            for (Field field : type.getDeclaredFields()) {
+                if (++inspected > 32) break;
+                if (Modifier.isStatic(field.getModifiers())
+                        || !View.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(candidate);
+                    if (value instanceof View) return (View) value;
+                } catch (Throwable ignored) { }
+            }
+            type = type.getSuperclass();
+        }
+        return null;
+    }
+
+    private ViewGroup findMomentsFooter(View view, int[] visited) {
+        if (view == null || visited[0]++ >= 1200
+                || view.getVisibility() != View.VISIBLE) return null;
+        if (view instanceof ViewGroup
+                && "com.tencent.mm.plugin.sns.ui.improve.item.header.ImproveItemFooter"
+                        .equals(view.getClass().getName())) {
+            return (ViewGroup) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ViewGroup found = findMomentsFooter(group.getChildAt(i), visited);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private void installMomentsModelTimeProbe(ClassLoader loader, Context context) {
