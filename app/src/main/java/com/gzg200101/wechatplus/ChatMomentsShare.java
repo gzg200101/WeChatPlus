@@ -62,12 +62,43 @@ public final class ChatMomentsShare {
      * whether the long-press receiver was the actual text view.
      */
     public static void preparePopup(PopupWindow popup) {
+        preparePopup(popup, null);
+    }
+
+    /**
+     * A PopupWindow shown as a dropdown retains the chat view used as its anchor.
+     * In WeChat this is a more reliable association with the pressed message than
+     * relying on View.performLongClick dispatch through the Android base class.
+     */
+    public static void preparePopup(PopupWindow popup, View anchor) {
         if (popup == null) return;
         try {
+            captureFromAnchor(anchor);
             View root = popup.getContentView();
             if (root != null) prepareMenuRoot(root, popup);
         } catch (Throwable error) {
             android.util.Log.w(TAG, "popup inspection skipped kind="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    /** Capture the visible text bubble from the actual dropdown anchor, if present. */
+    private static void captureFromAnchor(View anchor) {
+        if (anchor == null) return;
+        try {
+            TextView candidate = findSelectedBubbleText(anchor);
+            if (candidate != null && candidate.isAttachedToWindow()) {
+                selectedText = new WeakReference<>(candidate);
+                selectedAt = SystemClock.uptimeMillis();
+                android.util.Log.i(TAG, "selected bubble captured from popup anchor="
+                        + anchor.getClass().getName() + " textView="
+                        + candidate.getClass().getName());
+            } else {
+                android.util.Log.d(TAG, "popup anchor has no text bubble: "
+                        + anchor.getClass().getName());
+            }
+        } catch (Throwable error) {
+            android.util.Log.w(TAG, "popup anchor capture skipped kind="
                     + error.getClass().getSimpleName());
         }
     }
