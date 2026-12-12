@@ -8,19 +8,23 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
  * Development-only, read-only probe for locating WeChat chat/favorites share UI.
- * It records Activity and View class/resource structure only; never reads message text,
+ * It records View class/resource structure only; never reads message text,
  * contact names, media, or other user content, and never intercepts user actions.
  */
 public final class ShareUiProbe {
     private static final String TAG = "WeChatShareProbe";
-    private static final int MAX_NODES = 140;
-    private static final int MAX_CHANGES_PER_WINDOW = 10;
+    // Breadth-first traversal prevents a large home-page list from consuming the
+    // entire scan budget before sibling chat/page containers can be inspected.
+    private static final int MAX_NODES = 1200;
+    private static final int MAX_REPORTED_NODES = 90;
+    private static final int MAX_CHANGES_PER_WINDOW = 20;
     private static final Map<View, String> LAST_SIGNATURE =
             Collections.synchronizedMap(new WeakHashMap<View, String>());
     private static final Map<View, Integer> CHANGE_COUNTS =
@@ -30,6 +34,16 @@ public final class ShareUiProbe {
 
     public interface Logger {
         void log(String message);
+    }
+
+    private static final class PendingView {
+        final View view;
+        final int depth;
+
+        PendingView(View view, int depth) {
+            this.view = view;
+            this.depth = depth;
+        }
     }
 
     private ShareUiProbe() {}
@@ -46,8 +60,6 @@ public final class ShareUiProbe {
                     String name = activity.getClass().getName();
                     info(logger, "[ShareProbe] resumed Activity=" + name);
                     String lower = name.toLowerCase(java.util.Locale.ROOT);
-                    // WeChat 8.0.80 keeps chat pages inside LauncherUI instead of
-                    // resuming a dedicated ChattingUI Activity. Track LauncherUI too.
                     boolean targetActivity = name.equals("com.tencent.mm.ui.LauncherUI")
                             || lower.contains("chat") || lower.contains("favorite")
                             || lower.contains("fav") || lower.contains("collect")
@@ -56,7 +68,6 @@ public final class ShareUiProbe {
                     if (activity.getWindow() == null) return;
                     final View decor = activity.getWindow().getDecorView();
                     if (decor == null) return;
-                    // Activity may resume repeatedly; install one listener per decor root.
                     if (ATTACHED_ROOTS.put(decor, Boolean.TRUE) == null) {
                         ViewTreeObserver observer = decor.getViewTreeObserver();
                         if (observer == null || !observer.isAlive()) {
@@ -89,21 +100,79 @@ public final class ShareUiProbe {
 
     private static void inspect(Activity activity, View decor, Logger logger) {
         try {
-            StringBuilder tree = new StringBuilder();
-            int[] count = new int[] {0};
-            appendTree(activity, decor, tree, count, 0);
-            String signature = tree.toString();
-            String previous = LAST_SIGNATURE.put(decor, signature);
-            if (signature.equals(previous)) return;
+            ArrayDeque<PendingView> queue = new ArrayDeque<>();
+            queue.add(new PendingView(decor, 0));
+            StringBuilder signature = new StringBuilder();
+            StringBuilder candidates = new StringBuilder();
+            int visited = 0;
+            int reported = 0;
+
+            while (!queue.isEmpty() && visited < MAX_NODES) {
+                PendingView item = queue.removeFirst();
+                View view = item.view;
+                if (view == null) continue;
+                visited++;
+
+                String className = view.getClass().getName();
+                String resourceName = resourceName(activity, view.getId());
+                signature.append(className).append('#').append(resourceName)
+                        .append(':').append(view.getVisibility()).append(';');
+
+                if (isInteresting(className, resourceName, view)
+                        && reported < MAX_REPORTED_NODES) {
+                    if (candidates.length() > 0) candidates.append('|');
+                    candidates.append(className);
+                    if (!resourceName.isEmpty()) candidates.append('#').append(resourceName);
+                    if (view.isClickable()) candidates.append("[C]");
+                    if (view.isLongClickable()) candidates.append("[L]");
+                    if (view.getVisibility() != View.VISIBLE) candidates.append("[hidden]");
+                    candidates.append("@d").append(item.depth);
+                    reported++;
+                }
+
+                if (view instanceof ViewGroup && item.depth < 24) {
+                    ViewGroup group = (ViewGroup) view;
+                    int children = group.getChildCount();
+                    for (int i = 0; i < children; i++) {
+                        View child = group.getChildAt(i);
+                        if (child != null) queue.addLast(new PendingView(child, item.depth + 1));
+                    }
+                }
+            }
+
+            String currentSignature = signature.toString();
+            String previous = LAST_SIGNATURE.put(decor, currentSignature);
+            if (currentSignature.equals(previous)) return;
             Integer oldCount = CHANGE_COUNTS.get(decor);
             int changes = oldCount == null ? 0 : oldCount.intValue();
             if (changes >= MAX_CHANGES_PER_WINDOW) return;
             CHANGE_COUNTS.put(decor, Integer.valueOf(changes + 1));
+
             info(logger, "[ShareProbe] view-tree change #" + (changes + 1)
-                    + " Activity=" + activity.getClass().getName() + " nodes=" + count[0]
-                    + " structure=" + signature);
+                    + " Activity=" + activity.getClass().getName()
+                    + " scanned=" + visited
+                    + " truncated=" + (!queue.isEmpty())
+                    + " candidates=" + candidates);
         } catch (Throwable error) {
             warn(logger, "[ShareProbe] view scan failed", error);
+        }
+    }
+
+    private static boolean isInteresting(String className, String resourceName, View view) {
+        String value = (className + " " + resourceName).toLowerCase(java.util.Locale.ROOT);
+        return value.contains("chat") || value.contains("msg") || value.contains("message")
+                || value.contains("recycler") || value.contains("list")
+                || value.contains("menu") || value.contains("popup")
+                || value.contains("actionmode") || value.contains("bubble")
+                || view.isLongClickable();
+    }
+
+    private static String resourceName(Activity activity, int id) {
+        if (id == View.NO_ID) return "";
+        try {
+            return activity.getResources().getResourceEntryName(id);
+        } catch (Throwable ignored) {
+            return "id" + id;
         }
     }
 
@@ -121,34 +190,6 @@ public final class ShareUiProbe {
                 logger.log(message + ": " + error.getClass().getName()
                         + (error.getMessage() == null ? "" : " - " + error.getMessage()));
             } catch (Throwable ignored) {}
-        }
-    }
-
-    private static void appendTree(Activity activity, View view, StringBuilder out,
-                                   int[] count, int depth) {
-        if (view == null || count[0] >= MAX_NODES || depth > 18) return;
-        count[0]++;
-        if (out.length() > 0) out.append('|');
-        out.append(view.getClass().getName());
-        int id = view.getId();
-        if (id != View.NO_ID) {
-            try {
-                out.append("#").append(activity.getResources().getResourceEntryName(id));
-            } catch (Throwable ignored) {
-                out.append("#id").append(id);
-            }
-        }
-        if (view.isClickable()) out.append("[C]");
-        if (view.isLongClickable()) out.append("[L]");
-        if (view.getVisibility() != View.VISIBLE) out.append("[hidden]");
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            int children = Math.min(group.getChildCount(), 30);
-            out.append("{");
-            for (int i = 0; i < children && count[0] < MAX_NODES; i++) {
-                appendTree(activity, group.getChildAt(i), out, count, depth + 1);
-            }
-            out.append("}");
         }
     }
 }
