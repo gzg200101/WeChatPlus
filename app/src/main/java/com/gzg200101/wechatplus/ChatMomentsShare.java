@@ -40,17 +40,20 @@ public final class ChatMomentsShare {
 
     /** Remember only the selected message TextView; do not read its contents here. */
     public static void onLongPress(View target) {
-        selectedText = new WeakReference<>(null);
-        selectedAt = 0L;
         if (target == null) return;
         try {
+            // performLongClick may be invoked on several nested views during one
+            // gesture. Do not erase a valid bubble captured by an earlier call
+            // merely because a later receiver is a wrapper with no bubble child.
             TextView candidate = findSelectedBubbleText(target);
-            if (candidate == null || !insideChatItem(candidate)) return;
+            if (candidate == null || !candidate.isAttachedToWindow()) return;
             selectedText = new WeakReference<>(candidate);
             selectedAt = SystemClock.uptimeMillis();
-        } catch (Throwable ignored) {
-            selectedText = new WeakReference<>(null);
-            selectedAt = 0L;
+            android.util.Log.d(TAG, "selected chat text view="
+                    + candidate.getClass().getName());
+        } catch (Throwable error) {
+            android.util.Log.w(TAG, "long-press capture skipped kind="
+                    + error.getClass().getSimpleName());
         }
     }
 
