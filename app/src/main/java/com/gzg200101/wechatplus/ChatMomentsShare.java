@@ -78,11 +78,32 @@ public final class ChatMomentsShare {
             TextView bubble = findBubbleAtScreenPoint(decor, x, y, visited);
             int[] bubbleCount = new int[]{0};
             countVisibleBubbles(decor, bubbleCount, new int[]{0});
+            String hitTarget = "none";
+            if (bubble == null) {
+                // A long-press may land on the rounded bubble background or its
+                // chat-row container rather than on MMNeat7extView itself.
+                // Resolve the deepest view under the finger, then search only
+                // its enclosing WeChat chat-item row for the actual text widget.
+                View touched = findViewAtScreenPoint(decor, x, y, new int[]{0});
+                if (touched != null) {
+                    hitTarget = touched.getClass().getName();
+                    View current = touched;
+                    for (int level = 0; current != null && level < 16; level++) {
+                        if (current.getClass().getName().startsWith(
+                                "com.tencent.mm.ui.chatting.viewitems.")) {
+                            bubble = findBubbleInTree(current, new int[]{0});
+                            if (bubble != null) break;
+                        }
+                        ViewParent parent = current.getParent();
+                        current = parent instanceof View ? (View) parent : null;
+                    }
+                }
+            }
             if (bubble == null) {
                 diagnostic("touch ACTION_DOWN hit=none activity=" + activity.getClass().getName()
                         + " raw=" + x + "," + y + " decor=" + decor.getWidth() + "x"
                         + decor.getHeight() + " visited=" + visited[0]
-                        + " visibleBubbleCount=" + bubbleCount[0]);
+                        + " visibleBubbleCount=" + bubbleCount[0] + " hitTarget=" + hitTarget);
                 return;
             }
             CharSequence raw = bubble.getText();
@@ -136,6 +157,24 @@ public final class ChatMomentsShare {
             diagnostic("exact bubble touch capture skipped kind="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /** Finds the deepest visible view whose on-screen bounds contain the touch. */
+    private static View findViewAtScreenPoint(View view, int x, int y, int[] visited) {
+        if (view == null || visited[0]++ > 2500 || view.getVisibility() != View.VISIBLE) return null;
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        if (x < location[0] || y < location[1]
+                || x >= location[0] + view.getWidth()
+                || y >= location[1] + view.getHeight()) return null;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                View found = findViewAtScreenPoint(group.getChildAt(i), x, y, visited);
+                if (found != null) return found;
+            }
+        }
+        return view;
     }
 
     private static TextView findBubbleAtScreenPoint(View view, int x, int y, int[] visited) {
