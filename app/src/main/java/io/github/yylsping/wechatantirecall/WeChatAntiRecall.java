@@ -320,8 +320,16 @@ public final class WeChatAntiRecall extends XposedModule {
                                         if (type >= 1000 && type <= 1999) {
                                             View root = (View) first;
                                             if ("addView".equals(name)) {
+                                                ShareUiProbe.Logger probeLogger =
+                                                        message -> info("Share UI probe event: " + message);
+                                                // addView runs before the popup has completed its
+                                                // measure/layout pass. Capture once immediately and
+                                                // once on the next UI queue turn, when dimensions
+                                                // and visibility should be meaningful.
                                                 ShareUiProbe.inspectWindowRoot(root, "addView",
-                                                        type, message -> info("Share UI probe event: " + message));
+                                                        type, probeLogger);
+                                                root.post(() -> ShareUiProbe.inspectWindowRoot(
+                                                        root, "afterLayout", type, probeLogger));
                                             } else {
                                                 info("[ShareProbe] window-root event=removeView type="
                                                         + type + " root=" + root.getClass().getName());
