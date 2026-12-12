@@ -169,6 +169,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean windowLifecycleProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean chatMomentsShareHooksInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean bubbleBindProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
@@ -308,36 +309,7 @@ public final class WeChatAntiRecall extends XposedModule {
         int popupHooks = 0;
         int touchHooks = 0;
         try {
-            // Observe the original Activity touch coordinates. This is independent
-            // of WeChat's custom long-press implementation and identifies the
-            // actual message bubble beneath the finger.
-            try {
-                Method dispatchTouch = Activity.class.getDeclaredMethod(
-                        "dispatchTouchEvent", MotionEvent.class);
-                dispatchTouch.setAccessible(true);
-                hook(dispatchTouch)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .setId("wechatplus.chatmoments.activity.touch")
-                        .intercept(chain -> {
-                            try {
-                                Object activity = chain.getThisObject();
-                                Object event = chain.getArg(0);
-                                if (activity instanceof Activity && event instanceof MotionEvent
-                                        && Looper.myLooper() == Looper.getMainLooper()) {
-                                    ChatMomentsShare.onChatTouch(
-                                            (Activity) activity, (MotionEvent) event);
-                                }
-                            } catch (Throwable touchError) {
-                                info("[ChatMomentsShare] activity touch capture skipped: "
-                                        + touchError.getClass().getSimpleName());
-                            }
-                            return chain.proceed();
-                        });
-                touchHooks++;
-            } catch (Throwable touchHookError) {
-                info("[ChatMomentsShare] activity touch hook unavailable: "
-                        + touchHookError.getClass().getSimpleName());
-            }
+            installBubbleBindProbe(hostClassLoader);
 
             for (Method candidate : View.class.getDeclaredMethods()) {
                 if (!"performLongClick".equals(candidate.getName())
@@ -409,6 +381,77 @@ public final class WeChatAntiRecall extends XposedModule {
         } catch (Throwable error) {
             chatMomentsShareHooksInstalled.set(false);
             info("[ChatMomentsShare] installation failed: " + error.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Development probe for the exact message-view binding path.
+     * It records class/method names only (never message text or identifiers), so
+     * the next implementation can bind the native message model to the rendered bubble.
+     */
+    private volatile ClassLoader hostClassLoader;
+
+    private void installBubbleBindProbe(ClassLoader loader) {
+        hostClassLoader = loader;
+        if (!bubbleBindProbeInstalled.compareAndSet(false, true)) return;
+        try {
+            Class<?> bubbleClass = Class.forName(
+                    "com.tencent.mm.ui.widget.MMNeat7extView", false, loader);
+            int hooked = 0;
+            for (Class<?> current = bubbleClass; current != null; current = current.getSuperclass()) {
+                for (Method candidate : current.getDeclaredMethods()) {
+                    if (!"setText".equals(candidate.getName())) continue;
+                    if (candidate.getReturnType() != void.class) continue;
+                    try {
+                        candidate.setAccessible(true);
+                        hook(candidate)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .setId("wechatplus.chatmoments.bind-probe."
+                                        + current.getName() + "." + candidate.getParameterCount())
+                                .intercept(chain -> {
+                                    Object result = chain.proceed();
+                                    Object receiver = chain.getThisObject();
+                                    if (receiver instanceof View
+                                            && ((View) receiver).isAttachedToWindow()) {
+                                        View view = (View) receiver;
+                                        StringBuilder trace = new StringBuilder(
+                                                "[ChatMomentsShare][bind-probe] bubble=")
+                                                .append(view.getClass().getName());
+                                        ViewParent parent = view.getParent();
+                                        for (int depth = 0; parent instanceof View && depth < 5; depth++) {
+                                            trace.append(" parent").append(depth).append("=")
+                                                    .append(parent.getClass().getName());
+                                            parent = parent.getParent();
+                                        }
+                                        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+                                        int added = 0;
+                                        for (StackTraceElement frame : stack) {
+                                            String name = frame.getClassName();
+                                            if (name.startsWith("java.lang.Thread")
+                                                    || name.startsWith("io.github.yylsping")
+                                                    || name.startsWith("de.robv.android.xposed")) continue;
+                                            trace.append(" caller").append(added++).append("=")
+                                                    .append(name).append("#").append(frame.getMethodName());
+                                            if (added >= 8) break;
+                                        }
+                                        Log.i(TAG, trace.toString());
+                                    }
+                                    return result;
+                                });
+                        hooked++;
+                    } catch (Throwable hookError) {
+                        info("[ChatMomentsShare] bind probe hook skipped: "
+                                + candidate.getName() + "/" + candidate.getParameterCount()
+                                + " " + hookError.getClass().getSimpleName());
+                    }
+                }
+            }
+            info("[ChatMomentsShare] bubble bind probe installed: hookedSetText=" + hooked
+                    + " class=" + bubbleClass.getName());
+        } catch (Throwable error) {
+            bubbleBindProbeInstalled.set(false);
+            info("[ChatMomentsShare] bubble bind probe unavailable: "
+                    + error.getClass().getSimpleName());
         }
     }
 
