@@ -307,7 +307,6 @@ public final class WeChatAntiRecall extends XposedModule {
         if (!chatMomentsShareHooksInstalled.compareAndSet(false, true)) return;
         int longPressHooks = 0;
         int popupHooks = 0;
-        int touchHooks = 0;
         try {
             installBubbleBindProbe(hostClassLoader);
 
@@ -376,8 +375,9 @@ public final class WeChatAntiRecall extends XposedModule {
                         + " popup=" + popupHooks);
                 return;
             }
-            info("[ChatMomentsShare] hooks installed: touch=" + touchHooks
-                    + " longPress=" + longPressHooks + " popup=" + popupHooks + " build=3202");
+            info("[ChatMomentsShare] hooks installed: bindProbe="
+                    + bubbleBindProbeInstalled.get() + " longPress=" + longPressHooks
+                    + " popup=" + popupHooks + " build=3202");
         } catch (Throwable error) {
             chatMomentsShareHooksInstalled.set(false);
             info("[ChatMomentsShare] installation failed: " + error.getClass().getSimpleName());
@@ -411,7 +411,8 @@ public final class WeChatAntiRecall extends XposedModule {
                                 .intercept(chain -> {
                                     Object result = chain.proceed();
                                     Object receiver = chain.getThisObject();
-                                    if (receiver instanceof View
+                                    if (bubbleClass.isInstance(receiver)
+                                            && receiver instanceof View
                                             && ((View) receiver).isAttachedToWindow()) {
                                         View view = (View) receiver;
                                         StringBuilder trace = new StringBuilder(
@@ -576,6 +577,7 @@ public final class WeChatAntiRecall extends XposedModule {
                 throw new IllegalStateException("WeChat Application context is unavailable after attach");
             }
             hostContext = appContext;
+            hostClassLoader = loader;
             try {
                 if (appContext instanceof Application) {
                     info("Share UI probe installation starting");
