@@ -68,24 +68,49 @@ public final class ChatMomentsShare {
         if (activity == null || event == null || event.getActionMasked() != MotionEvent.ACTION_DOWN) return;
         try {
             View decor = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
-            if (decor == null) return;
+            if (decor == null) {
+                diagnostic("touch ACTION_DOWN decor=null activity=" + activity.getClass().getName());
+                return;
+            }
             int x = Math.round(event.getRawX());
             int y = Math.round(event.getRawY());
-            TextView bubble = findBubbleAtScreenPoint(decor, x, y, new int[]{0});
+            int[] visited = new int[]{0};
+            TextView bubble = findBubbleAtScreenPoint(decor, x, y, visited);
+            int[] bubbleCount = new int[]{0};
+            countVisibleBubbles(decor, bubbleCount, new int[]{0});
             if (bubble == null) {
-                android.util.Log.d(TAG, "touch down did not hit a known message bubble");
+                diagnostic("touch ACTION_DOWN hit=none activity=" + activity.getClass().getName()
+                        + " raw=" + x + "," + y + " decor=" + decor.getWidth() + "x"
+                        + decor.getHeight() + " visited=" + visited[0]
+                        + " visibleBubbleCount=" + bubbleCount[0]);
                 return;
             }
             CharSequence raw = bubble.getText();
             String value = raw == null ? "" : raw.toString().trim();
-            if (value.isEmpty()) return;
+            if (value.isEmpty()) {
+                diagnostic("touch ACTION_DOWN hit=MMNeat7extView textLength=0");
+                return;
+            }
             selectedValue = value;
             selectedAt = SystemClock.uptimeMillis();
-            android.util.Log.i(TAG, "message bubble cached from touch coordinates length="
-                    + value.length() + " view=" + bubble.getClass().getName());
+            diagnostic("touch ACTION_DOWN cached=true textLength=" + value.length()
+                    + " view=" + bubble.getClass().getName()
+                    + " visited=" + visited[0] + " visibleBubbleCount=" + bubbleCount[0]);
         } catch (Throwable error) {
-            android.util.Log.w(TAG, "touch coordinate capture skipped kind="
+            diagnostic("touch ACTION_DOWN capture skipped kind="
                     + error.getClass().getSimpleName());
+        }
+    }
+
+    /** Counts visible message text widgets without reading their text or metadata. */
+    private static void countVisibleBubbles(View view, int[] count, int[] visited) {
+        if (view == null || visited[0]++ >= 2500 || view.getVisibility() != View.VISIBLE) return;
+        if (BUBBLE_CLASS.equals(view.getClass().getName())) count[0]++;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                countVisibleBubbles(group.getChildAt(i), count, visited);
+            }
         }
     }
 
@@ -98,11 +123,15 @@ public final class ChatMomentsShare {
         try {
             CharSequence raw = ((TextView) target).getText();
             String value = raw == null ? "" : raw.toString().trim();
-            if (value.isEmpty()) return;
+            if (value.isEmpty()) {
+                diagnostic("bubble ACTION_DOWN received view=" + target.getClass().getName()
+                        + " textLength=0");
+                return;
+            }
             selectedValue = value;
             selectedAt = SystemClock.uptimeMillis();
-            diagnostic("exact message bubble cached from its own dispatchTouchEvent length="
-                    + value.length());
+            diagnostic("bubble ACTION_DOWN cached=true textLength=" + value.length()
+                    + " view=" + target.getClass().getName());
         } catch (Throwable error) {
             diagnostic("exact bubble touch capture skipped kind="
                     + error.getClass().getSimpleName());
