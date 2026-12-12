@@ -427,6 +427,11 @@ public final class WeChatAntiRecall extends XposedModule {
                                         // scanning ordinary Activity decor roots.
                                         if (type >= 1000 && type <= 1999) {
                                             View root = (View) first;
+                                            if ("addView".equals(name) && type == 1000
+                                                    && "android.widget.PopupWindow$PopupDecorView".equals(
+                                                            root.getClass().getName())) {
+                                                root.post(() -> ChatMomentsShare.prepareWindowRoot(root));
+                                            }
                                             if ("addView".equals(name)) {
                                                 ShareUiProbe.Logger probeLogger =
                                                         message -> info("Share UI probe event: " + message);
