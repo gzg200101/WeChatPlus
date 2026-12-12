@@ -39,10 +39,12 @@ public final class ShareUiProbe {
     private static final class PendingView {
         final View view;
         final int depth;
+        final String path;
 
-        PendingView(View view, int depth) {
+        PendingView(View view, int depth, String path) {
             this.view = view;
             this.depth = depth;
+            this.path = path;
         }
     }
 
@@ -101,7 +103,7 @@ public final class ShareUiProbe {
     private static void inspect(Activity activity, View decor, Logger logger) {
         try {
             ArrayDeque<PendingView> queue = new ArrayDeque<>();
-            queue.add(new PendingView(decor, 0));
+            queue.add(new PendingView(decor, 0, "0"));
             StringBuilder signature = new StringBuilder();
             StringBuilder candidates = new StringBuilder();
             int visited = 0;
@@ -135,7 +137,7 @@ public final class ShareUiProbe {
                     int children = group.getChildCount();
                     for (int i = 0; i < children; i++) {
                         View child = group.getChildAt(i);
-                        if (child != null) queue.addLast(new PendingView(child, item.depth + 1));
+                        if (child != null) queue.addLast(new PendingView(child, item.depth + 1, item.path + "." + i));
                     }
                 }
             }
@@ -176,7 +178,7 @@ public final class ShareUiProbe {
         if (root == null) return;
         try {
             ArrayDeque<PendingView> queue = new ArrayDeque<>();
-            queue.add(new PendingView(root, 0));
+            queue.add(new PendingView(root, 0, "0"));
             StringBuilder candidates = new StringBuilder();
             int visited = 0;
             int reported = 0;
@@ -192,15 +194,26 @@ public final class ShareUiProbe {
                 // not only keyword matches, so the actual action rows can be identified.
                 if (reported < 100) {
                     if (candidates.length() > 0) candidates.append('|');
-                    candidates.append(className);
+                    candidates.append("path=").append(item.path).append(':').append(className);
                     if (!resourceName.isEmpty()) candidates.append('#').append(resourceName);
                     if (view.isClickable()) candidates.append("[C]");
                     if (view.isLongClickable()) candidates.append("[L]");
                     if (view.isFocusable()) candidates.append("[F]");
+                    if (view.isEnabled()) candidates.append("[E]");
                     if (view.getVisibility() != View.VISIBLE) candidates.append("[hidden]");
                     candidates.append("@d").append(item.depth)
                             .append("(").append(view.getWidth()).append('x')
                             .append(view.getHeight()).append(')');
+                    if (view instanceof ViewGroup) {
+                        candidates.append("{children=").append(((ViewGroup) view).getChildCount()).append('}');
+                    }
+                    if (view instanceof android.widget.ImageView) {
+                        android.graphics.drawable.Drawable drawable =
+                                ((android.widget.ImageView) view).getDrawable();
+                        candidates.append("{drawable=")
+                                .append(drawable == null ? "null" : drawable.getClass().getName())
+                                .append('}');
+                    }
                     reported++;
                 }
                 if (view instanceof ViewGroup && item.depth < 18) {
@@ -208,7 +221,7 @@ public final class ShareUiProbe {
                     int children = group.getChildCount();
                     for (int i = 0; i < children; i++) {
                         View child = group.getChildAt(i);
-                        if (child != null) queue.addLast(new PendingView(child, item.depth + 1));
+                        if (child != null) queue.addLast(new PendingView(child, item.depth + 1, item.path + "." + i));
                     }
                 }
             }
