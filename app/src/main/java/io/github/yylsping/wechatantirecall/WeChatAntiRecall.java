@@ -26,6 +26,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
 import android.view.View;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.TextView;
@@ -305,7 +306,39 @@ public final class WeChatAntiRecall extends XposedModule {
         if (!chatMomentsShareHooksInstalled.compareAndSet(false, true)) return;
         int longPressHooks = 0;
         int popupHooks = 0;
+        int touchHooks = 0;
         try {
+            // Observe the original Activity touch coordinates. This is independent
+            // of WeChat's custom long-press implementation and identifies the
+            // actual message bubble beneath the finger.
+            try {
+                Method dispatchTouch = Activity.class.getDeclaredMethod(
+                        "dispatchTouchEvent", MotionEvent.class);
+                dispatchTouch.setAccessible(true);
+                hook(dispatchTouch)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.activity.touch")
+                        .intercept(chain -> {
+                            try {
+                                Object activity = chain.getThisObject();
+                                Object event = chain.getArg(0);
+                                if (activity instanceof Activity && event instanceof MotionEvent
+                                        && Looper.myLooper() == Looper.getMainLooper()) {
+                                    ChatMomentsShare.onChatTouch(
+                                            (Activity) activity, (MotionEvent) event);
+                                }
+                            } catch (Throwable touchError) {
+                                info("[ChatMomentsShare] activity touch capture skipped: "
+                                        + touchError.getClass().getSimpleName());
+                            }
+                            return chain.proceed();
+                        });
+                touchHooks++;
+            } catch (Throwable touchHookError) {
+                info("[ChatMomentsShare] activity touch hook unavailable: "
+                        + touchHookError.getClass().getSimpleName());
+            }
+
             for (Method candidate : View.class.getDeclaredMethods()) {
                 if (!"performLongClick".equals(candidate.getName())
                         || candidate.getReturnType() != boolean.class) continue;
@@ -371,8 +404,8 @@ public final class WeChatAntiRecall extends XposedModule {
                         + " popup=" + popupHooks);
                 return;
             }
-            info("[ChatMomentsShare] hooks installed: longPress=" + longPressHooks
-                    + " popup=" + popupHooks + " build=3202");
+            info("[ChatMomentsShare] hooks installed: touch=" + touchHooks
+                    + " longPress=" + longPressHooks + " popup=" + popupHooks + " build=3202");
         } catch (Throwable error) {
             chatMomentsShareHooksInstalled.set(false);
             info("[ChatMomentsShare] installation failed: " + error.getClass().getSimpleName());
