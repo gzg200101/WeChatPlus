@@ -328,8 +328,9 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 // and visibility should be meaningful.
                                                 ShareUiProbe.inspectWindowRoot(root, "addView",
                                                         type, probeLogger);
+                                                final int popupType = type;
                                                 root.post(() -> ShareUiProbe.inspectWindowRoot(
-                                                        root, "afterLayout", type, probeLogger));
+                                                        root, "afterLayout", popupType, probeLogger));
                                             } else {
                                                 info("[ShareProbe] window-root event=removeView type="
                                                         + type + " root=" + root.getClass().getName());
