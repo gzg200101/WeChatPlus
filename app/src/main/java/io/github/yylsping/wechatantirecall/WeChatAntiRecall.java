@@ -304,7 +304,8 @@ public final class WeChatAntiRecall extends XposedModule {
             try {
                 if (appContext instanceof Application) {
                     info("Share UI probe installation starting");
-                    ShareUiProbe.install((Application) appContext);
+                    ShareUiProbe.install((Application) appContext,
+                            message -> info("Share UI probe event: " + message));
                     info("Share UI probe installation completed");
                 } else {
                     info("Share UI probe skipped: Application context unavailable; actual="
