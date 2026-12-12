@@ -5,6 +5,7 @@ import android.app.Activity;
 import com.gzg200101.wechatplus.ChatTimestamp;
 import com.gzg200101.wechatplus.MomentsTimestamp;
 import com.gzg200101.wechatplus.ShareUiProbe;
+import com.gzg200101.wechatplus.ChatMomentsShare;
 import android.content.Context;
 import android.content.ContentValues;
 import android.content.ComponentName;
@@ -166,6 +167,7 @@ public final class WeChatAntiRecall extends XposedModule {
 
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean windowLifecycleProbeInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean chatMomentsShareHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
@@ -289,6 +291,89 @@ public final class WeChatAntiRecall extends XposedModule {
      * Observes attached sub-window roots after Android has added them.
      * The hook never changes arguments, return values, or window behavior.
      */
+
+    /**
+     * Adds a native-looking "分享到朋友圈" action to the verified WeChat 8.0.80
+     * (Play 3202) chat long-press popup. The helper only acts when the selected
+     * bubble is a known chat text view and the popup matches the exact build.
+     */
+    private void installChatMomentsShareHooks(long versionCode) {
+        if (versionCode != 3202L) {
+            info("[ChatMomentsShare] skipped: no exact menu mapping for versionCode=" + versionCode);
+            return;
+        }
+        if (!chatMomentsShareHooksInstalled.compareAndSet(false, true)) return;
+        int longPressHooks = 0;
+        int popupHooks = 0;
+        try {
+            for (Method candidate : View.class.getDeclaredMethods()) {
+                if (!"performLongClick".equals(candidate.getName())
+                        || candidate.getReturnType() != boolean.class) continue;
+                try {
+                    candidate.setAccessible(true);
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.longpress." + candidate.getParameterCount())
+                            .intercept(chain -> {
+                                try {
+                                    Object receiver = chain.getThisObject();
+                                    if (receiver instanceof View
+                                            && Looper.myLooper() == Looper.getMainLooper()) {
+                                        ChatMomentsShare.onLongPress((View) receiver);
+                                    }
+                                } catch (Throwable ignored) { }
+                                return chain.proceed();
+                            });
+                    longPressHooks++;
+                } catch (Throwable hookError) {
+                    info("[ChatMomentsShare] long-press hook skipped: "
+                            + hookError.getClass().getSimpleName());
+                }
+            }
+
+            for (Method candidate : android.widget.PopupWindow.class.getDeclaredMethods()) {
+                String name = candidate.getName();
+                if (!"showAsDropDown".equals(name) && !"showAtLocation".equals(name)) continue;
+                try {
+                    candidate.setAccessible(true);
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.popup." + name + "." + candidate.getParameterCount())
+                            .intercept(chain -> {
+                                android.widget.PopupWindow popup =
+                                        (android.widget.PopupWindow) chain.getThisObject();
+                                if (Looper.myLooper() == Looper.getMainLooper()) {
+                                    try { ChatMomentsShare.preparePopup(popup); }
+                                    catch (Throwable ignored) { }
+                                }
+                                Object result = chain.proceed();
+                                if (Looper.myLooper() == Looper.getMainLooper()) {
+                                    try { ChatMomentsShare.preparePopup(popup); }
+                                    catch (Throwable ignored) { }
+                                }
+                                return result;
+                            });
+                    popupHooks++;
+                } catch (Throwable hookError) {
+                    info("[ChatMomentsShare] popup hook skipped: "
+                            + name + "/" + candidate.getParameterCount() + " "
+                            + hookError.getClass().getSimpleName());
+                }
+            }
+            if (longPressHooks == 0 || popupHooks == 0) {
+                chatMomentsShareHooksInstalled.set(false);
+                info("[ChatMomentsShare] hook incomplete: longPress=" + longPressHooks
+                        + " popup=" + popupHooks);
+                return;
+            }
+            info("[ChatMomentsShare] hooks installed: longPress=" + longPressHooks
+                    + " popup=" + popupHooks + " build=3202");
+        } catch (Throwable error) {
+            chatMomentsShareHooksInstalled.set(false);
+            info("[ChatMomentsShare] installation failed: " + error.getClass().getSimpleName());
+        }
+    }
+
     private void installWindowLifecycleProbe() {
         if (!windowLifecycleProbeInstalled.compareAndSet(false, true)) return;
         try {
@@ -430,6 +515,10 @@ public final class WeChatAntiRecall extends XposedModule {
                 this.info("unsupported version; business hooks are not installed");
                 return;
             }
+
+            // First functional share feature: chat text to the native Moments composer.
+            // Exact-build gated to the verified WeChat 8.0.80 (3202) Play mapping.
+            installChatMomentsShareHooks(versionCode);
 
             ReflectionCache cache = ReflectionCache.resolve(loader, spec);
             reflection = cache;
