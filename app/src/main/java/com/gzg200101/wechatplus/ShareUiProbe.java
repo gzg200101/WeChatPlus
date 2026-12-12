@@ -251,6 +251,60 @@ public final class ShareUiProbe {
         }
     }
 
+    /**
+     * Describes a user-initiated click only when it occurs inside the known
+     * WeChat long-press PopupWindow. Reads only the menu's szw/ju0 label IDs.
+     */
+    public static String describePopupMenuClick(View clicked) {
+        if (clicked == null) return null;
+        try {
+            View root = clicked;
+            int ancestors = 0;
+            while (root.getParent() instanceof View && ancestors++ < 24) {
+                root = (View) root.getParent();
+            }
+            if (!"android.widget.PopupWindow$PopupDecorView".equals(
+                    root.getClass().getName())) return null;
+
+            ArrayDeque<PendingView> queue = new ArrayDeque<>();
+            queue.add(new PendingView(clicked, 0, "0"));
+            String label = null;
+            int visited = 0;
+            while (!queue.isEmpty() && visited++ < 48) {
+                PendingView item = queue.removeFirst();
+                View view = item.view;
+                if (view instanceof android.widget.TextView) {
+                    String id = resourceName(view, view.getId());
+                    if ("szw".equals(id) || "ju0".equals(id)) {
+                        CharSequence value = ((android.widget.TextView) view).getText();
+                        if (value != null) {
+                            label = value.toString().replaceAll("[\\r\\n\\t]+", " ").trim();
+                            if (label.length() > 80) label = label.substring(0, 80);
+                            break;
+                        }
+                    }
+                }
+                if (view instanceof ViewGroup && item.depth < 8) {
+                    ViewGroup group = (ViewGroup) view;
+                    for (int i = 0; i < group.getChildCount(); i++) {
+                        View child = group.getChildAt(i);
+                        if (child != null) queue.addLast(
+                                new PendingView(child, item.depth + 1, item.path + "." + i));
+                    }
+                }
+            }
+            if (label == null || label.isEmpty()) return null;
+            String id = resourceName(clicked, clicked.getId());
+            return "[ShareProbe] popup-menu user click label=" + label
+                    + " view=" + clicked.getClass().getName()
+                    + (id.isEmpty() ? "" : "#" + id)
+                    + " clickable=" + clicked.isClickable()
+                    + " enabled=" + clicked.isEnabled();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static String resourceName(View view, int id) {
         if (id == View.NO_ID) return "";
         try {
