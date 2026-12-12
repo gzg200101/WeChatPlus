@@ -4,6 +4,7 @@ import android.app.Application;
 import android.app.Activity;
 import com.gzg200101.wechatplus.ChatTimestamp;
 import com.gzg200101.wechatplus.MomentsTimestamp;
+import com.gzg200101.wechatplus.ShareUiProbe;
 import android.content.Context;
 import android.content.ContentValues;
 import android.content.ComponentName;
@@ -279,6 +280,15 @@ public final class WeChatAntiRecall extends XposedModule {
         try {
             Context appContext = context.getApplicationContext();
             hostContext = appContext;
+            try {
+                if (appContext instanceof Application) {
+                    ShareUiProbe.install((Application) appContext);
+                } else {
+                    info("Share UI probe skipped: Application context unavailable");
+                }
+            } catch (Throwable shareProbeError) {
+                failure("Share UI probe installation failed", shareProbeError);
+            }
             persistMomentsDiagnostic(appContext,
                     "[朋友圈诊断] Application.attach 已拦截；开始注册只读页面探针。");
             bindCompanionBridge();
