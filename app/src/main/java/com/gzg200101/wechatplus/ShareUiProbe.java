@@ -15,6 +15,8 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * Development-only, read-only probe for locating WeChat chat/favorites share UI.
@@ -41,6 +43,8 @@ public final class ShareUiProbe {
     private static final Map<View, Boolean> GRID_WATCHERS =
             Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
     private static final Map<View, String> LAST_GRID_SIGNATURE =
+            Collections.synchronizedMap(new WeakHashMap<View, String>());
+    private static final Map<View, String> ADAPTER_SIGNATURES =
             Collections.synchronizedMap(new WeakHashMap<View, String>());
 
     public interface Logger {
@@ -138,6 +142,20 @@ public final class ShareUiProbe {
 
                 String className = view.getClass().getName();
                 String resourceName = resourceName(activity, view.getId());
+                if (className.contains("RecyclerView")
+                        || view instanceof android.widget.ListView) {
+                    String adapterInfo = inspectAdapter(view);
+                    if (!adapterInfo.isEmpty()) {
+                        String previousAdapter = ADAPTER_SIGNATURES.put(view, adapterInfo);
+                        if (!adapterInfo.equals(previousAdapter)) {
+                            info(logger, "[ShareProbe] list-adapter Activity="
+                                    + activity.getClass().getName()
+                                    + " view=" + className + "#" + resourceName
+                                    + " " + adapterInfo);
+                        }
+                        signature.append(":adapter=").append(adapterInfo);
+                    }
+                }
                 signature.append(className).append('#').append(resourceName)
                         .append(':').append(view.getVisibility());
                 if ("rjo".equals(resourceName)
@@ -198,6 +216,61 @@ public final class ShareUiProbe {
                     + " candidates=" + candidates);
         } catch (Throwable error) {
             warn(logger, "[ShareProbe] view scan failed", error);
+        }
+    }
+
+    /**
+     * Read-only adapter inspection for WeChat list widgets. It emits class and
+     * method signatures only; no rows, messages, contacts, IDs, or media are read.
+     */
+    private static String inspectAdapter(View list) {
+        try {
+            Method getter = null;
+            Class<?> type = list.getClass();
+            for (int depth = 0; type != null && depth < 8 && getter == null; depth++) {
+                try { getter = type.getDeclaredMethod("getAdapter"); }
+                catch (NoSuchMethodException ignored) { type = type.getSuperclass(); }
+            }
+            if (getter == null) {
+                try { getter = list.getClass().getMethod("getAdapter"); }
+                catch (NoSuchMethodException ignored) { return "adapterGetter=missing"; }
+            }
+            getter.setAccessible(true);
+            Object adapter = getter.invoke(list);
+            if (adapter == null) return "adapter=null";
+            StringBuilder out = new StringBuilder("adapter=")
+                    .append(adapter.getClass().getName());
+            Class<?> current = adapter.getClass();
+            int classDepth = 0;
+            int methodCount = 0;
+            while (current != null && current != Object.class
+                    && classDepth++ < 5 && methodCount < 28) {
+                out.append(" parent[").append(classDepth - 1).append("]=")
+                        .append(current.getName()).append("{");
+                Method[] methods = current.getDeclaredMethods();
+                int emitted = 0;
+                for (Method method : methods) {
+                    if (methodCount >= 28 || emitted >= 12) break;
+                    out.append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int i = 0; i < params.length; i++) {
+                        if (i > 0) out.append(",");
+                        out.append(params[i].getSimpleName());
+                    }
+                    out.append("):").append(method.getReturnType().getSimpleName());
+                    int modifiers = method.getModifiers();
+                    if (Modifier.isAbstract(modifiers)) out.append("[abstract]");
+                    if (Modifier.isStatic(modifiers)) out.append("[static]");
+                    out.append(";");
+                    emitted++;
+                    methodCount++;
+                }
+                out.append("}");
+                current = current.getSuperclass();
+            }
+            return out.toString();
+        } catch (Throwable error) {
+            return "adapterInspectError=" + error.getClass().getSimpleName();
         }
     }
 
