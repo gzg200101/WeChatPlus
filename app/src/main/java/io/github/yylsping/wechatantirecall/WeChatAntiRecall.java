@@ -426,12 +426,11 @@ public final class WeChatAntiRecall extends XposedModule {
                                 .intercept(chain -> {
                                     Object result = chain.proceed();
                                     Object receiver = chain.getThisObject();
-                                    if (receiver instanceof View
-                                            && ((View) receiver).isAttachedToWindow()
-                                            && logged[0]++ < 3) {
+                                    if (receiver != null && logged[0]++ < 3) {
                                         StringBuilder line = new StringBuilder(
-                                                "[ChatMomentsShare][mvvm-bind-probe] method=")
-                                                .append(methodSignature);
+                                                "[ChatMomentsShare][mvvm-bind-probe] receiver=")
+                                                .append(receiver.getClass().getName())
+                                                .append(" method=").append(methodSignature);
                                         for (int i = 0; i < candidate.getParameterCount(); i++) {
                                             Object arg = chain.getArg(i);
                                             line.append(" arg").append(i).append("=")
