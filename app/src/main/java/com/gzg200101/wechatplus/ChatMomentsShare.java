@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -38,6 +39,57 @@ public final class ChatMomentsShare {
     private static volatile long selectedAt;
 
     private ChatMomentsShare() { }
+
+    /**
+     * Capture the exact message bubble under the user's initial touch. Activity
+     * dispatch sees the original screen coordinates before WeChat's custom
+     * long-press gesture handler consumes the sequence.
+     */
+    public static void onChatTouch(Activity activity, MotionEvent event) {
+        if (activity == null || event == null || event.getActionMasked() != MotionEvent.ACTION_DOWN) return;
+        try {
+            View decor = activity.getWindow() == null ? null : activity.getWindow().getDecorView();
+            if (decor == null) return;
+            int x = Math.round(event.getRawX());
+            int y = Math.round(event.getRawY());
+            TextView bubble = findBubbleAtScreenPoint(decor, x, y, new int[]{0});
+            if (bubble == null) {
+                android.util.Log.d(TAG, "touch down did not hit a known message bubble");
+                return;
+            }
+            CharSequence raw = bubble.getText();
+            String value = raw == null ? "" : raw.toString().trim();
+            if (value.isEmpty()) return;
+            selectedValue = value;
+            selectedAt = SystemClock.uptimeMillis();
+            android.util.Log.i(TAG, "message bubble cached from touch coordinates length="
+                    + value.length() + " view=" + bubble.getClass().getName());
+        } catch (Throwable error) {
+            android.util.Log.w(TAG, "touch coordinate capture skipped kind="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    private static TextView findBubbleAtScreenPoint(View view, int x, int y, int[] visited) {
+        if (view == null || visited[0]++ > 2500 || view.getVisibility() != View.VISIBLE) return null;
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        if (x < location[0] || y < location[1]
+                || x >= location[0] + view.getWidth()
+                || y >= location[1] + view.getHeight()) return null;
+        if (BUBBLE_CLASS.equals(view.getClass().getName()) && view instanceof TextView) {
+            return (TextView) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            // Reverse drawing order: the topmost child is the best hit target.
+            for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                TextView found = findBubbleAtScreenPoint(group.getChildAt(i), x, y, visited);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
 
     /** Remember only the selected message TextView; do not read its contents here. */
     public static void onLongPress(View target) {
