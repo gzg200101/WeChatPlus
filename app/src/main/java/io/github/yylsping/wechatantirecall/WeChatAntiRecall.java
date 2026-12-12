@@ -548,8 +548,24 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 final String rootClass = root.getClass().getName();
                                                 if (rootClass.contains("Popup")
                                                         || rootClass.contains("DecorView")) {
-                                                    Runnable inspectShareMenu =
-                                                            () -> ChatMomentsShare.prepareWindowRoot(root);
+                                                    info("[ChatMomentsShare] popup root matched type="
+                                                            + type + " root=" + rootClass
+                                                            + " attached=" + root.isAttachedToWindow()
+                                                            + " children=" + (root instanceof android.view.ViewGroup
+                                                                    ? ((android.view.ViewGroup) root).getChildCount() : 0));
+                                                    Runnable inspectShareMenu = () -> {
+                                                        info("[ChatMomentsShare] scheduled popup inspection running root="
+                                                                + root.getClass().getName());
+                                                        ChatMomentsShare.prepareWindowRoot(root);
+                                                    };
+                                                    // addView has returned, and WeChat has already built the
+                                                    // PopupDecorView hierarchy. Inspect immediately on the UI
+                                                    // thread, then retry after layout in case children arrive late.
+                                                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                                                        inspectShareMenu.run();
+                                                    } else {
+                                                        root.post(inspectShareMenu);
+                                                    }
                                                     root.post(inspectShareMenu);
                                                     root.postDelayed(inspectShareMenu, 80L);
                                                     root.postDelayed(inspectShareMenu, 240L);
