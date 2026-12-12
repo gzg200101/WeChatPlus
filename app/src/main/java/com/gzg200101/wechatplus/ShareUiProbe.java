@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Development-only read-only probe for locating WeChat chat/favorites share UI.
+ * Development-only, read-only probe for locating WeChat chat/favorites share UI.
  * It records Activity and View class/resource structure only; never reads message text,
  * contact names, media, or other user content, and never intercepts user actions.
  */
@@ -26,15 +26,23 @@ public final class ShareUiProbe {
     private static final Map<View, Integer> CHANGE_COUNTS =
             Collections.synchronizedMap(new WeakHashMap<View, Integer>());
 
+    public interface Logger {
+        void log(String message);
+    }
+
     private ShareUiProbe() {}
 
     public static void install(Application application) {
+        install(application, null);
+    }
+
+    public static void install(Application application, Logger logger) {
         if (application == null) return;
         application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(Activity activity) {
                 try {
                     String name = activity.getClass().getName();
-                    Log.i(TAG, "[ShareProbe] resumed Activity=" + name);
+                    info(logger, "[ShareProbe] resumed Activity=" + name);
                     String lower = name.toLowerCase(java.util.Locale.ROOT);
                     if (!(lower.contains("chat") || lower.contains("favorite")
                             || lower.contains("fav") || lower.contains("collect")
@@ -47,12 +55,12 @@ public final class ShareUiProbe {
                     decor.getViewTreeObserver().addOnGlobalLayoutListener(
                             new ViewTreeObserver.OnGlobalLayoutListener() {
                         @Override public void onGlobalLayout() {
-                            inspect(activity, decor);
+                            inspect(activity, decor, logger);
                         }
                     });
-                    decor.post(() -> inspect(activity, decor));
+                    decor.post(() -> inspect(activity, decor, logger));
                 } catch (Throwable error) {
-                    Log.w(TAG, "[ShareProbe] lifecycle probe failed", error);
+                    warn(logger, "[ShareProbe] lifecycle probe failed", error);
                 }
             }
 
@@ -63,10 +71,10 @@ public final class ShareUiProbe {
             @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
             @Override public void onActivityDestroyed(Activity activity) {}
         });
-        Log.i(TAG, "[ShareProbe] read-only probe installed");
+        info(logger, "[ShareProbe] read-only probe installed");
     }
 
-    private static void inspect(Activity activity, View decor) {
+    private static void inspect(Activity activity, View decor, Logger logger) {
         try {
             StringBuilder tree = new StringBuilder();
             int[] count = new int[] {0};
@@ -78,11 +86,28 @@ public final class ShareUiProbe {
             int changes = oldCount == null ? 0 : oldCount.intValue();
             if (changes >= MAX_CHANGES_PER_WINDOW) return;
             CHANGE_COUNTS.put(decor, Integer.valueOf(changes + 1));
-            Log.i(TAG, "[ShareProbe] view-tree change #" + (changes + 1)
+            info(logger, "[ShareProbe] view-tree change #" + (changes + 1)
                     + " Activity=" + activity.getClass().getName() + " nodes=" + count[0]
                     + " structure=" + signature);
         } catch (Throwable error) {
-            Log.w(TAG, "[ShareProbe] view scan failed", error);
+            warn(logger, "[ShareProbe] view scan failed", error);
+        }
+    }
+
+    private static void info(Logger logger, String message) {
+        Log.i(TAG, message);
+        if (logger != null) {
+            try { logger.log(message); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void warn(Logger logger, String message, Throwable error) {
+        Log.w(TAG, message, error);
+        if (logger != null) {
+            try {
+                logger.log(message + ": " + error.getClass().getName()
+                        + (error.getMessage() == null ? "" : " - " + error.getMessage()));
+            } catch (Throwable ignored) {}
         }
     }
 
