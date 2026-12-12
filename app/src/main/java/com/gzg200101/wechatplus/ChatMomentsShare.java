@@ -38,6 +38,25 @@ public final class ChatMomentsShare {
     private static volatile String selectedValue;
     private static volatile long selectedAt;
 
+    /** Routes diagnostics into the module's LSPosed log stream for easy collection. */
+    public interface Logger {
+        void log(String message);
+    }
+    private static volatile Logger diagnosticLogger;
+
+    public static void setLogger(Logger logger) {
+        diagnosticLogger = logger;
+    }
+
+    private static void diagnostic(String message) {
+        Logger logger = diagnosticLogger;
+        if (logger != null) {
+            try { logger.log(message); return; }
+            catch (Throwable ignored) { }
+        }
+        android.util.Log.i(TAG, message);
+    }
+
     private ChatMomentsShare() { }
 
     /**
@@ -112,12 +131,14 @@ public final class ChatMomentsShare {
     public static void preparePopup(PopupWindow popup, View anchor) {
         if (popup == null) return;
         try {
-            captureFromAnchor(anchor);
             View root = popup.getContentView();
+            diagnostic("PopupWindow show observed anchor="
+                    + (anchor == null ? "null" : anchor.getClass().getName())
+                    + " content=" + (root == null ? "null" : root.getClass().getName()));
+            captureFromAnchor(anchor);
             if (root != null) prepareMenuRoot(root, popup);
         } catch (Throwable error) {
-            android.util.Log.w(TAG, "popup inspection skipped kind="
-                    + error.getClass().getSimpleName());
+            diagnostic("popup inspection skipped kind=" + error.getClass().getSimpleName());
         }
     }
 
@@ -154,13 +175,13 @@ public final class ChatMomentsShare {
     public static void prepareWindowRoot(View decorRoot) {
         if (decorRoot == null) return;
         try {
-            android.util.Log.i(TAG, "window popup candidate root="
+            diagnostic("Window root inspection reached root="
                     + decorRoot.getClass().getName()
                     + " children=" + (decorRoot instanceof ViewGroup
                             ? ((ViewGroup) decorRoot).getChildCount() : 0));
             prepareMenuRoot(decorRoot, null);
         } catch (Throwable error) {
-            android.util.Log.w(TAG, "window menu inspection skipped kind="
+            diagnostic("window menu inspection skipped kind="
                     + error.getClass().getSimpleName());
         }
     }
@@ -172,15 +193,15 @@ public final class ChatMomentsShare {
         }
         TextView favoriteLabel = findFavoriteLabel(root, new int[]{0});
         if (favoriteLabel == null) {
-            android.util.Log.i(TAG, "popup not yet recognized: 收藏 label absent root="
+            diagnostic("menu tree inspected but 收藏 label absent root="
                     + root.getClass().getName());
             return;
         }
-        android.util.Log.i(TAG, "favorite menu label matched view="
+        diagnostic("favorite menu label matched view="
                 + favoriteLabel.getClass().getName() + " id=" + favoriteLabel.getId());
         ViewGroup nativeItem = clickableAncestor(favoriteLabel);
         if (nativeItem == null || !(nativeItem.getParent() instanceof ViewGroup)) {
-            android.util.Log.w(TAG, "收藏 label found but clickable row/container missing"
+            diagnostic("收藏 label found but clickable row/container missing"
                     + " labelParent=" + (favoriteLabel.getParent() == null ? "null"
                             : favoriteLabel.getParent().getClass().getName()));
             return;
@@ -268,7 +289,7 @@ public final class ChatMomentsShare {
         int index = Math.max(0, parent.indexOfChild(nativeItem) + 1);
         parent.addView(item, Math.min(index, parent.getChildCount()), params);
         item.bringToFront();
-        android.util.Log.i(TAG, "menu item inserted root=" + root.getClass().getName()
+        diagnostic("menu item inserted root=" + root.getClass().getName()
                 + " parent=" + parent.getClass().getName());
     }
 
