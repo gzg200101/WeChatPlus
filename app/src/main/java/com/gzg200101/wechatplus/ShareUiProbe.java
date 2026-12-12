@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.Application;
 import android.os.Bundle;
 import android.util.Log;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.widget.EditText;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -30,6 +33,10 @@ public final class ShareUiProbe {
     private static final Map<View, Integer> CHANGE_COUNTS =
             Collections.synchronizedMap(new WeakHashMap<View, Integer>());
     private static final Map<View, Boolean> ATTACHED_ROOTS =
+            Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
+    private static final Map<View, Boolean> EDITOR_WATCHERS =
+            Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
+    private static final Map<View, Boolean> EDITOR_CHANGE_REPORTED =
             Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
 
     public interface Logger {
@@ -128,7 +135,26 @@ public final class ShareUiProbe {
                 String className = view.getClass().getName();
                 String resourceName = resourceName(activity, view.getId());
                 signature.append(className).append('#').append(resourceName)
-                        .append(':').append(view.getVisibility()).append(';');
+                        .append(':').append(view.getVisibility());
+                if ("rjo".equals(resourceName)
+                        && className.equals("com.tencent.mm.plugin.sns.ui.widget.SnsUploadV2EditText")) {
+                    signature.append(":focused=").append(view.isFocused())
+                            .append(":enabled=").append(view.isEnabled())
+                            .append(":focusable=").append(view.isFocusable())
+                            .append(":touchFocusable=").append(view.isFocusableInTouchMode())
+                            .append(":size=").append(view.getWidth()).append('x').append(view.getHeight());
+                    attachEditorWatcher(view, logger);
+                } else if (className.equals("com.tencent.mm.ui.widget.button.WeButton")) {
+                    signature.append(":enabled=").append(view.isEnabled())
+                            .append(":focused=").append(view.isFocused());
+                } else if (className.equals("com.tencent.mm.plugin.sns.ui.previewimageview.DynamicGridView")) {
+                    signature.append(":enabled=").append(view.isEnabled())
+                            .append(":size=").append(view.getWidth()).append('x').append(view.getHeight());
+                    if (view instanceof ViewGroup) {
+                        signature.append(":children=").append(((ViewGroup) view).getChildCount());
+                    }
+                }
+                signature.append(';');
 
                 if (isInteresting(className, resourceName, view)
                         && reported < MAX_REPORTED_NODES) {
@@ -167,6 +193,29 @@ public final class ShareUiProbe {
                     + " candidates=" + candidates);
         } catch (Throwable error) {
             warn(logger, "[ShareProbe] view scan failed", error);
+        }
+    }
+
+    /**
+     * Attach a one-time, content-blind watcher to the known Moments editor.
+     * It reports only that an edit occurred; no text, length, or content is read.
+     */
+    private static void attachEditorWatcher(View view, Logger logger) {
+        if (!(view instanceof EditText) || EDITOR_WATCHERS.put(view, Boolean.TRUE) != null) return;
+        try {
+            ((EditText) view).addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable editable) {
+                    if (EDITOR_CHANGE_REPORTED.put(view, Boolean.TRUE) == null) {
+                        info(logger, "[ShareProbe] Moments editor text-change observed (content omitted)");
+                    }
+                }
+            });
+            info(logger, "[ShareProbe] Moments editor watcher attached");
+        } catch (Throwable error) {
+            EDITOR_WATCHERS.remove(view);
+            warn(logger, "[ShareProbe] Moments editor watcher attach failed", error);
         }
     }
 
