@@ -165,6 +165,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private static final int CACHE_LIMIT = 512;
 
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean windowLifecycleProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
@@ -284,6 +285,68 @@ public final class WeChatAntiRecall extends XposedModule {
         }
     }
 
+    /**
+     * Observes attached sub-window roots after Android has added them.
+     * The hook never changes arguments, return values, or window behavior.
+     */
+    private void installWindowLifecycleProbe() {
+        if (!windowLifecycleProbeInstalled.compareAndSet(false, true)) return;
+        try {
+            Class<?> manager = Class.forName("android.view.WindowManagerGlobal");
+            int hooked = 0;
+            for (Method candidate : manager.getDeclaredMethods()) {
+                String name = candidate.getName();
+                if (!("addView".equals(name) || name.startsWith("removeView"))) continue;
+                Class<?>[] parameters = candidate.getParameterTypes();
+                if (parameters.length == 0 || !View.class.isAssignableFrom(parameters[0])) continue;
+                try {
+                    candidate.setAccessible(true);
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.share.window." + name + "." + parameters.length)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                try {
+                                    Object first = chain.getArg(0);
+                                    if (first instanceof View) {
+                                        int type = -1;
+                                        if (chain.getArgs().length > 1
+                                                && chain.getArg(1) instanceof android.view.WindowManager.LayoutParams) {
+                                            type = ((android.view.WindowManager.LayoutParams) chain.getArg(1)).type;
+                                        }
+                                        // PopupWindow and attached dialogs normally use the
+                                        // application sub-window range (1000-1999). Avoid
+                                        // scanning ordinary Activity decor roots.
+                                        if (type >= 1000 && type <= 1999) {
+                                            View root = (View) first;
+                                            if ("addView".equals(name)) {
+                                                ShareUiProbe.inspectWindowRoot(root, "addView",
+                                                        type, message -> info("Share UI probe event: " + message));
+                                            } else {
+                                                info("[ShareProbe] window-root event=removeView type="
+                                                        + type + " root=" + root.getClass().getName());
+                                            }
+                                        }
+                                    }
+                                } catch (Throwable probeError) {
+                                    info("Share UI window lifecycle probe skipped: "
+                                            + probeError.getClass().getName());
+                                }
+                                return result;
+                            });
+                    hooked++;
+                } catch (Throwable methodError) {
+                    info("Share UI window hook skipped: " + name + "/" + parameters.length
+                            + " reason=" + methodError.getClass().getName());
+                }
+            }
+            info("Share UI window lifecycle probe installed; hookedMethods=" + hooked);
+        } catch (Throwable error) {
+            windowLifecycleProbeInstalled.set(false);
+            failure("Share UI window lifecycle probe installation failed", error);
+        }
+    }
+
     private void installBusinessHooks(Context context, ClassLoader loader) {
         if (!businessHooksInstalled.compareAndSet(false, true)) {
             info("business hook initialization skipped: already entered");
@@ -314,6 +377,7 @@ public final class WeChatAntiRecall extends XposedModule {
             } catch (Throwable shareProbeError) {
                 failure("Share UI probe installation failed", shareProbeError);
             }
+            installWindowLifecycleProbe();
             persistMomentsDiagnostic(appContext,
                     "[朋友圈诊断] Application.attach 已拦截；开始注册只读页面探针。");
             bindCompanionBridge();
