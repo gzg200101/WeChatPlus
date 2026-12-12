@@ -54,91 +54,144 @@ public final class ChatMomentsShare {
         }
     }
 
-    /** Inject beside the native "收藏" item, before and after PopupWindow show. */
+    /**
+     * Inject beside the native "收藏" item. Menu visibility must not depend on
+     * whether the long-press receiver was the actual text view.
+     */
     public static void preparePopup(PopupWindow popup) {
         if (popup == null) return;
-        View root = popup.getContentView();
-        TextView selected = selectedText.get();
-        if (root == null || selected == null || !selected.isAttachedToWindow()
-                || SystemClock.uptimeMillis() - selectedAt > 3000L
-                || !POPUP_CONTENT_CLASS.equals(root.getClass().getName())) return;
         try {
-            if (root.findViewWithTag(ITEM_TAG) != null) return;
-            TextView favoriteLabel = findLabel(root, "收藏", new int[]{0});
-            if (favoriteLabel == null) return;
-            ViewGroup nativeItem = clickableAncestor(favoriteLabel);
-            if (nativeItem == null || !(nativeItem.getParent() instanceof LinearLayout)) return;
-            LinearLayout row = (LinearLayout) nativeItem.getParent();
-
-            LinearLayout item = new MatchedWidthItem(nativeItem, row);
-            item.setTag(ITEM_TAG);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
-            item.setMinimumWidth(nativeItem.getMinimumWidth());
-            item.setMinimumHeight(nativeItem.getMinimumHeight());
-            copyPadding(nativeItem, item);
-            Drawable background = nativeItem.getBackground();
-            try {
-                if (background != null && background.getConstantState() != null) {
-                    item.setBackground(background.getConstantState()
-                            .newDrawable(root.getResources()).mutate());
-                }
-            } catch (Throwable ignored) { }
-            item.setClickable(true);
-            item.setFocusable(true);
-            item.setEnabled(true);
-            item.setContentDescription("分享到朋友圈");
-
-            ImageView icon = new ImageView(root.getContext());
-            icon.setImageResource(android.R.drawable.ic_menu_share);
-            icon.setColorFilter(favoriteLabel.getCurrentTextColor());
-            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            int iconSize = dp(root, 24);
-            ImageView nativeIcon = findIcon(nativeItem, new int[]{0});
-            LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(iconSize, iconSize);
-            if (nativeIcon != null && nativeIcon.getLayoutParams() != null) {
-                ViewGroup.LayoutParams lp = nativeIcon.getLayoutParams();
-                if (lp.width > 0) iconParams.width = lp.width;
-                if (lp.height > 0) iconParams.height = lp.height;
-            }
-            iconParams.gravity = Gravity.CENTER_HORIZONTAL;
-            iconParams.bottomMargin = dp(root, 4);
-            item.addView(icon, iconParams);
-
-            TextView title = new TextView(root.getContext());
-            title.setText("分享到朋友圈");
-            title.setTextColor(favoriteLabel.getTextColors());
-            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, favoriteLabel.getTextSize());
-            title.setTypeface(favoriteLabel.getTypeface());
-            title.setGravity(favoriteLabel.getGravity());
-            title.setIncludeFontPadding(favoriteLabel.getIncludeFontPadding());
-            title.setMaxLines(1);
-            title.setMinHeight(favoriteLabel.getMinimumHeight());
-            title.setMinWidth(favoriteLabel.getMinimumWidth());
-            title.setPadding(favoriteLabel.getPaddingLeft(), favoriteLabel.getPaddingTop(),
-                    favoriteLabel.getPaddingRight(), favoriteLabel.getPaddingBottom());
-            LinearLayout.LayoutParams titleParams =
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            titleParams.gravity = Gravity.CENTER_HORIZONTAL;
-            item.addView(title, titleParams);
-
-            item.setOnClickListener(v -> {
-                try { popup.dismiss(); } catch (Throwable ignored) { }
-                shareSelected(root);
-            });
-
-            ViewGroup.LayoutParams original = nativeItem.getLayoutParams();
-            LinearLayout.LayoutParams params = original instanceof LinearLayout.LayoutParams
-                    ? new LinearLayout.LayoutParams((LinearLayout.LayoutParams) original)
-                    : new LinearLayout.LayoutParams(dp(root, 64),
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            row.addView(item, row.indexOfChild(nativeItem) + 1, params);
-            android.util.Log.i(TAG, "native chat menu item inserted build=3202");
+            View root = popup.getContentView();
+            if (root != null) prepareMenuRoot(root, popup);
         } catch (Throwable error) {
-            android.util.Log.w(TAG, "menu insertion skipped kind="
+            android.util.Log.w(TAG, "popup inspection skipped kind="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /** Called from WindowManagerGlobal.addView with the actual PopupDecorView. */
+    public static void prepareWindowRoot(View decorRoot) {
+        if (decorRoot == null) return;
+        try {
+            prepareMenuRoot(decorRoot, null);
+        } catch (Throwable error) {
+            android.util.Log.w(TAG, "window menu inspection skipped kind="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    private static void prepareMenuRoot(View root, PopupWindow popup) {
+        if (root.findViewWithTag(ITEM_TAG) != null) return;
+        TextView favoriteLabel = findFavoriteLabel(root, new int[]{0});
+        if (favoriteLabel == null) {
+            android.util.Log.d(TAG, "menu candidate has no 收藏 label root="
+                    + root.getClass().getName());
+            return;
+        }
+        ViewGroup nativeItem = clickableAncestor(favoriteLabel);
+        if (nativeItem == null || !(nativeItem.getParent() instanceof ViewGroup)) {
+            android.util.Log.d(TAG, "收藏 label found but clickable row/container missing");
+            return;
+        }
+        ViewGroup parent = (ViewGroup) nativeItem.getParent();
+
+        LinearLayout item = new LinearLayout(root.getContext());
+        item.setTag(ITEM_TAG);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setMinimumWidth(nativeItem.getMinimumWidth());
+        item.setMinimumHeight(nativeItem.getMinimumHeight());
+        copyPadding(nativeItem, item);
+        Drawable background = nativeItem.getBackground();
+        try {
+            if (background != null && background.getConstantState() != null) {
+                item.setBackground(background.getConstantState()
+                        .newDrawable(root.getResources()).mutate());
+            }
+        } catch (Throwable ignored) { }
+        item.setClickable(true);
+        item.setFocusable(true);
+        item.setEnabled(true);
+        item.setContentDescription("分享到朋友圈");
+
+        ImageView icon = new ImageView(root.getContext());
+        icon.setImageResource(android.R.drawable.ic_menu_share);
+        icon.setColorFilter(favoriteLabel.getCurrentTextColor());
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int iconSize = dp(root, 24);
+        ImageView nativeIcon = findIcon(nativeItem, new int[]{0});
+        LinearLayout.LayoutParams iconParams =
+                new LinearLayout.LayoutParams(iconSize, iconSize);
+        if (nativeIcon != null && nativeIcon.getLayoutParams() != null) {
+            ViewGroup.LayoutParams lp = nativeIcon.getLayoutParams();
+            if (lp.width > 0) iconParams.width = lp.width;
+            if (lp.height > 0) iconParams.height = lp.height;
+        }
+        iconParams.gravity = Gravity.CENTER_HORIZONTAL;
+        iconParams.bottomMargin = dp(root, 4);
+        item.addView(icon, iconParams);
+
+        TextView title = new TextView(root.getContext());
+        title.setText("分享到朋友圈");
+        title.setTextColor(favoriteLabel.getTextColors());
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, favoriteLabel.getTextSize());
+        title.setTypeface(favoriteLabel.getTypeface());
+        title.setGravity(favoriteLabel.getGravity());
+        title.setIncludeFontPadding(favoriteLabel.getIncludeFontPadding());
+        title.setMaxLines(1);
+        title.setMinHeight(favoriteLabel.getMinimumHeight());
+        title.setMinWidth(favoriteLabel.getMinimumWidth());
+        title.setPadding(favoriteLabel.getPaddingLeft(), favoriteLabel.getPaddingTop(),
+                favoriteLabel.getPaddingRight(), favoriteLabel.getPaddingBottom());
+        LinearLayout.LayoutParams titleParams =
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.gravity = Gravity.CENTER_HORIZONTAL;
+        item.addView(title, titleParams);
+
+        item.setOnClickListener(v -> {
+            try { if (popup != null) popup.dismiss(); }
+            catch (Throwable ignored) { }
+            shareSelected(root);
+        });
+
+        ViewGroup.LayoutParams original = nativeItem.getLayoutParams();
+        ViewGroup.LayoutParams params;
+        if (parent instanceof LinearLayout && original instanceof LinearLayout.LayoutParams) {
+            params = new LinearLayout.LayoutParams((LinearLayout.LayoutParams) original);
+        } else if (original != null) {
+            params = new ViewGroup.LayoutParams(original);
+        } else {
+            params = new ViewGroup.LayoutParams(
+                    nativeItem.getWidth() > 0 ? nativeItem.getWidth() : dp(root, 64),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        if (params.width == ViewGroup.LayoutParams.WRAP_CONTENT && nativeItem.getWidth() > 0) {
+            params.width = nativeItem.getWidth();
+        }
+        int index = Math.max(0, parent.indexOfChild(nativeItem) + 1);
+        parent.addView(item, Math.min(index, parent.getChildCount()), params);
+        item.bringToFront();
+        android.util.Log.i(TAG, "menu item inserted root=" + root.getClass().getName()
+                + " parent=" + parent.getClass().getName());
+    }
+
+    private static TextView findFavoriteLabel(View view, int[] visited) {
+        if (view == null || visited[0]++ >= 260) return null;
+        if (view instanceof TextView) {
+            CharSequence value = ((TextView) view).getText();
+            if (value != null && "收藏".contentEquals(value.toString().trim())) {
+                return (TextView) view;
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView found = findFavoriteLabel(group.getChildAt(i), visited);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     /** Read the chosen bubble text only after the user taps our menu item. */
