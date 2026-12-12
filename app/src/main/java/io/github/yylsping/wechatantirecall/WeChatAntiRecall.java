@@ -342,13 +342,18 @@ public final class WeChatAntiRecall extends XposedModule {
                             .intercept(chain -> {
                                 android.widget.PopupWindow popup =
                                         (android.widget.PopupWindow) chain.getThisObject();
+                                View anchor = null;
+                                if ("showAsDropDown".equals(name) && candidate.getParameterCount() > 0) {
+                                    Object firstArg = chain.getArg(0);
+                                    if (firstArg instanceof View) anchor = (View) firstArg;
+                                }
                                 if (Looper.myLooper() == Looper.getMainLooper()) {
-                                    try { ChatMomentsShare.preparePopup(popup); }
+                                    try { ChatMomentsShare.preparePopup(popup, anchor); }
                                     catch (Throwable ignored) { }
                                 }
                                 Object result = chain.proceed();
                                 if (Looper.myLooper() == Looper.getMainLooper()) {
-                                    try { ChatMomentsShare.preparePopup(popup); }
+                                    try { ChatMomentsShare.preparePopup(popup, anchor); }
                                     catch (Throwable ignored) { }
                                 }
                                 return result;
