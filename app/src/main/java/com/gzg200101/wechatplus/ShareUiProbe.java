@@ -187,14 +187,20 @@ public final class ShareUiProbe {
                 visited++;
                 String className = view.getClass().getName();
                 String resourceName = resourceName(view, view.getId());
-                if (isInteresting(className, resourceName, view) && reported < 35) {
+                // PopupWindow menus often use anonymous/internal view classes whose
+                // names do not contain "menu" or "popup". Record the bounded hierarchy,
+                // not only keyword matches, so the actual action rows can be identified.
+                if (reported < 100) {
                     if (candidates.length() > 0) candidates.append('|');
                     candidates.append(className);
                     if (!resourceName.isEmpty()) candidates.append('#').append(resourceName);
                     if (view.isClickable()) candidates.append("[C]");
                     if (view.isLongClickable()) candidates.append("[L]");
+                    if (view.isFocusable()) candidates.append("[F]");
                     if (view.getVisibility() != View.VISIBLE) candidates.append("[hidden]");
-                    candidates.append("@d").append(item.depth);
+                    candidates.append("@d").append(item.depth)
+                            .append("(").append(view.getWidth()).append('x')
+                            .append(view.getHeight()).append(')');
                     reported++;
                 }
                 if (view instanceof ViewGroup && item.depth < 18) {
