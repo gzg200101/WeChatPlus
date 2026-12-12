@@ -313,6 +313,38 @@ public final class WeChatAntiRecall extends XposedModule {
             info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
             installBubbleBindProbe(hostClassLoader);
 
+            // WeChat's custom chat list may dispatch long-press gestures without
+            // reaching View.performLongClick(). Observe Activity touch dispatch
+            // before WeChat handles it, and cache only the visible text bubble
+            // directly beneath the user's finger. No database or model access.
+            try {
+                Method dispatchTouch = Activity.class.getDeclaredMethod(
+                        "dispatchTouchEvent", MotionEvent.class);
+                dispatchTouch.setAccessible(true);
+                hook(dispatchTouch)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.activity.touch")
+                        .intercept(chain -> {
+                            try {
+                                Object activity = chain.getThisObject();
+                                Object event = chain.getArg(0);
+                                if (activity instanceof Activity && event instanceof MotionEvent
+                                        && Looper.myLooper() == Looper.getMainLooper()) {
+                                    ChatMomentsShare.onChatTouch(
+                                            (Activity) activity, (MotionEvent) event);
+                                }
+                            } catch (Throwable touchError) {
+                                info("[ChatMomentsShare] touch capture hook skipped: "
+                                        + touchError.getClass().getSimpleName());
+                            }
+                            return chain.proceed();
+                        });
+                info("[ChatMomentsShare] Activity.dispatchTouchEvent capture hook installed");
+            } catch (Throwable touchHookError) {
+                info("[ChatMomentsShare] Activity touch hook unavailable: "
+                        + touchHookError.getClass().getSimpleName());
+            }
+
             for (Method candidate : View.class.getDeclaredMethods()) {
                 if (!"performLongClick".equals(candidate.getName())
                         || candidate.getReturnType() != boolean.class) continue;
