@@ -6,6 +6,7 @@ on:
       - "main"
       - "feature/v1.1-settings-tools"
       - "feature/moments-timestamp"
+      - "feature/share-to-moments"
   workflow_dispatch:
 
 jobs:
