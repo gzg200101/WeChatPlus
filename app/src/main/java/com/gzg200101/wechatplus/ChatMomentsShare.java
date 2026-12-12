@@ -154,6 +154,10 @@ public final class ChatMomentsShare {
     public static void prepareWindowRoot(View decorRoot) {
         if (decorRoot == null) return;
         try {
+            android.util.Log.i(TAG, "window popup candidate root="
+                    + decorRoot.getClass().getName()
+                    + " children=" + (decorRoot instanceof ViewGroup
+                            ? ((ViewGroup) decorRoot).getChildCount() : 0));
             prepareMenuRoot(decorRoot, null);
         } catch (Throwable error) {
             android.util.Log.w(TAG, "window menu inspection skipped kind="
@@ -162,19 +166,30 @@ public final class ChatMomentsShare {
     }
 
     private static void prepareMenuRoot(View root, PopupWindow popup) {
-        if (root.findViewWithTag(ITEM_TAG) != null) return;
+        if (root.findViewWithTag(ITEM_TAG) != null) {
+            android.util.Log.d(TAG, "share item already present root=" + root.getClass().getName());
+            return;
+        }
         TextView favoriteLabel = findFavoriteLabel(root, new int[]{0});
         if (favoriteLabel == null) {
-            android.util.Log.d(TAG, "menu candidate has no 收藏 label root="
+            android.util.Log.i(TAG, "popup not yet recognized: 收藏 label absent root="
                     + root.getClass().getName());
             return;
         }
+        android.util.Log.i(TAG, "favorite menu label matched view="
+                + favoriteLabel.getClass().getName() + " id=" + favoriteLabel.getId());
         ViewGroup nativeItem = clickableAncestor(favoriteLabel);
         if (nativeItem == null || !(nativeItem.getParent() instanceof ViewGroup)) {
-            android.util.Log.d(TAG, "收藏 label found but clickable row/container missing");
+            android.util.Log.w(TAG, "收藏 label found but clickable row/container missing"
+                    + " labelParent=" + (favoriteLabel.getParent() == null ? "null"
+                            : favoriteLabel.getParent().getClass().getName()));
             return;
         }
         ViewGroup parent = (ViewGroup) nativeItem.getParent();
+        android.util.Log.i(TAG, "native favorite item resolved item="
+                + nativeItem.getClass().getName() + " parent=" + parent.getClass().getName()
+                + " index=" + parent.indexOfChild(nativeItem)
+                + " clickable=" + nativeItem.isClickable());
 
         LinearLayout item = new LinearLayout(root.getContext());
         item.setTag(ITEM_TAG);
