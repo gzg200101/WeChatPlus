@@ -65,7 +65,17 @@ public final class ShareUiProbe {
                     boolean targetActivity = name.equals("com.tencent.mm.ui.LauncherUI")
                             || lower.contains("chat") || lower.contains("favorite")
                             || lower.contains("fav") || lower.contains("collect")
-                            || lower.contains("sns");
+                            || lower.contains("sns")
+                            // WeChat's native forward recipient picker commonly uses
+                            // SelectConversationUI / transmit-related Activity names.
+                            // Include these screens so their decor trees are inspected
+                            // after the user chooses the native "Forward" action.
+                            || lower.contains("selectconversation")
+                            || lower.contains("conversation")
+                            || lower.contains("transmit")
+                            || lower.contains("forward")
+                            || lower.contains("share")
+                            || lower.contains("contact");
                     if (!targetActivity) return;
                     if (activity.getWindow() == null) return;
                     final View decor = activity.getWindow().getDecorView();
