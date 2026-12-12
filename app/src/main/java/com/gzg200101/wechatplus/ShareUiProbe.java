@@ -38,6 +38,10 @@ public final class ShareUiProbe {
             Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
     private static final Map<View, Boolean> EDITOR_CHANGE_REPORTED =
             Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
+    private static final Map<View, Boolean> GRID_WATCHERS =
+            Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
+    private static final Map<View, String> LAST_GRID_SIGNATURE =
+            Collections.synchronizedMap(new WeakHashMap<View, String>());
 
     public interface Logger {
         void log(String message);
@@ -153,6 +157,7 @@ public final class ShareUiProbe {
                     if (view instanceof ViewGroup) {
                         signature.append(":children=").append(((ViewGroup) view).getChildCount());
                     }
+                    attachMomentsGridObserver(view, logger);
                 }
                 signature.append(';');
 
@@ -216,6 +221,55 @@ public final class ShareUiProbe {
         } catch (Throwable error) {
             EDITOR_WATCHERS.remove(view);
             warn(logger, "[ShareProbe] Moments editor watcher attach failed", error);
+        }
+    }
+
+    /**
+     * Observe only the known Moments image-preview container. Reports structural
+     * changes (dimensions, child classes, visibility) without reading pixels,
+     * image URIs, filenames, captions, or any media content.
+     */
+    private static void attachMomentsGridObserver(View view, Logger logger) {
+        if (!(view instanceof ViewGroup) || GRID_WATCHERS.put(view, Boolean.TRUE) != null) return;
+        try {
+            ViewTreeObserver observer = view.getViewTreeObserver();
+            if (observer == null || !observer.isAlive()) {
+                GRID_WATCHERS.remove(view);
+                return;
+            }
+            observer.addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                @Override public void onGlobalLayout() {
+                    try {
+                        ViewGroup group = (ViewGroup) view;
+                        StringBuilder state = new StringBuilder();
+                        state.append("size=").append(view.getWidth()).append('x').append(view.getHeight())
+                                .append(",children=").append(group.getChildCount());
+                        int limit = Math.min(group.getChildCount(), 12);
+                        for (int i = 0; i < limit; i++) {
+                            View child = group.getChildAt(i);
+                            if (child == null) continue;
+                            state.append("|").append(i).append(':')
+                                    .append(child.getClass().getName())
+                                    .append('#').append(resourceName(child, child.getId()))
+                                    .append(':').append(child.getVisibility())
+                                    .append(':').append(child.getWidth()).append('x')
+                                    .append(child.getHeight());
+                        }
+                        String current = state.toString();
+                        String previous = LAST_GRID_SIGNATURE.put(view, current);
+                        if (!current.equals(previous)) {
+                            info(logger, "[ShareProbe] Moments image preview structure changed "
+                                    + current + " (image content omitted)");
+                        }
+                    } catch (Throwable error) {
+                        warn(logger, "[ShareProbe] Moments image preview observation failed", error);
+                    }
+                }
+            });
+            info(logger, "[ShareProbe] Moments image preview observer attached");
+        } catch (Throwable error) {
+            GRID_WATCHERS.remove(view);
+            warn(logger, "[ShareProbe] Moments image preview observer attach failed", error);
         }
     }
 
