@@ -427,10 +427,19 @@ public final class WeChatAntiRecall extends XposedModule {
                                         // scanning ordinary Activity decor roots.
                                         if (type >= 1000 && type <= 1999) {
                                             View root = (View) first;
-                                            if ("addView".equals(name) && type == 1000
-                                                    && "android.widget.PopupWindow$PopupDecorView".equals(
-                                                            root.getClass().getName())) {
-                                                root.post(() -> ChatMomentsShare.prepareWindowRoot(root));
+                                            if ("addView".equals(name)) {
+                                                // WeChat may use different application-subwindow
+                                                // types for its long-press menu. Do not assume type=1000
+                                                // or a single PopupDecorView implementation.
+                                                final String rootClass = root.getClass().getName();
+                                                if (rootClass.contains("Popup")
+                                                        || rootClass.contains("DecorView")) {
+                                                    Runnable inspectShareMenu =
+                                                            () -> ChatMomentsShare.prepareWindowRoot(root);
+                                                    root.post(inspectShareMenu);
+                                                    root.postDelayed(inspectShareMenu, 80L);
+                                                    root.postDelayed(inspectShareMenu, 240L);
+                                                }
                                             }
                                             if ("addView".equals(name)) {
                                                 ShareUiProbe.Logger probeLogger =
