@@ -32,29 +32,16 @@ public final class ChatMomentsShare {
     private static final String POPUP_CONTENT_CLASS = "gl5.d5";
     private static final String ITEM_TAG = "wechatplus_chat_moments_share";
     private static final String BUBBLE_CLASS = "com.tencent.mm.ui.widget.MMNeat7extView";
-    private static volatile WeakReference<TextView> selectedText =
-            new WeakReference<>(null);
+    // Cache the selected message text itself. The chat row may detach while
+    // WeChat opens its popup, so retaining a View reference is unreliable.
+    private static volatile String selectedValue;
     private static volatile long selectedAt;
 
     private ChatMomentsShare() { }
 
     /** Remember only the selected message TextView; do not read its contents here. */
     public static void onLongPress(View target) {
-        if (target == null) return;
-        try {
-            // performLongClick may be invoked on several nested views during one
-            // gesture. Do not erase a valid bubble captured by an earlier call
-            // merely because a later receiver is a wrapper with no bubble child.
-            TextView candidate = findSelectedBubbleText(target);
-            if (candidate == null || !candidate.isAttachedToWindow()) return;
-            selectedText = new WeakReference<>(candidate);
-            selectedAt = SystemClock.uptimeMillis();
-            android.util.Log.d(TAG, "selected chat text view="
-                    + candidate.getClass().getName());
-        } catch (Throwable error) {
-            android.util.Log.w(TAG, "long-press capture skipped kind="
-                    + error.getClass().getSimpleName());
-        }
+        captureFromView(target, "long-press");
     }
 
     /**
@@ -84,21 +71,29 @@ public final class ChatMomentsShare {
 
     /** Capture the visible text bubble from the actual dropdown anchor, if present. */
     private static void captureFromAnchor(View anchor) {
-        if (anchor == null) return;
+        captureFromView(anchor, "popup-anchor");
+    }
+
+    private static void captureFromView(View source, String via) {
+        if (source == null) return;
         try {
-            TextView candidate = findSelectedBubbleText(anchor);
-            if (candidate != null && candidate.isAttachedToWindow()) {
-                selectedText = new WeakReference<>(candidate);
-                selectedAt = SystemClock.uptimeMillis();
-                android.util.Log.i(TAG, "selected bubble captured from popup anchor="
-                        + anchor.getClass().getName() + " textView="
-                        + candidate.getClass().getName());
-            } else {
-                android.util.Log.d(TAG, "popup anchor has no text bubble: "
-                        + anchor.getClass().getName());
+            TextView candidate = findSelectedBubbleText(source);
+            if (candidate == null) candidate = findBestTextInTree(source, new TextView[]{null}, new int[]{0});
+            if (candidate == null) {
+                android.util.Log.d(TAG, via + " contains no eligible text view; root="
+                        + source.getClass().getName());
+                return;
             }
+            CharSequence raw = candidate.getText();
+            String value = raw == null ? "" : raw.toString().trim();
+            if (value.isEmpty()) return;
+            selectedValue = value;
+            selectedAt = SystemClock.uptimeMillis();
+            android.util.Log.i(TAG, "selected message text cached via=" + via
+                    + " view=" + candidate.getClass().getName()
+                    + " length=" + value.length());
         } catch (Throwable error) {
-            android.util.Log.w(TAG, "popup anchor capture skipped kind="
+            android.util.Log.w(TAG, via + " capture skipped kind="
                     + error.getClass().getSimpleName());
         }
     }
@@ -230,16 +225,10 @@ public final class ChatMomentsShare {
 
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
-        TextView bubble = selectedText.get();
-        if (bubble == null || !bubble.isAttachedToWindow()
-                || SystemClock.uptimeMillis() - selectedAt > 8000L) {
+        String text = selectedValue;
+        if (text == null || text.trim().isEmpty()
+                || SystemClock.uptimeMillis() - selectedAt > 30000L) {
             toast(root, "请重新长按一条文字消息");
-            return;
-        }
-        CharSequence value = bubble.getText();
-        String text = value == null ? "" : value.toString();
-        if (text.trim().isEmpty()) {
-            toast(root, "这条消息没有可分享的文字");
             return;
         }
         try {
@@ -279,6 +268,48 @@ public final class ChatMomentsShare {
             current = parent instanceof View ? (View) parent : null;
         }
         return null;
+    }
+
+    /**
+     * Fallback for WeChat builds where the pressed row/anchor is not itself the
+     * MMNeat7extView. Prefer the longest visible non-menu TextView in that row.
+     */
+    private static TextView findBestTextInTree(View view, TextView[] best, int[] bestScore) {
+        if (view == null || bestScore[0] > 500) return best[0];
+        bestScore[0]++;
+        if (view instanceof TextView && view.getVisibility() == View.VISIBLE) {
+            TextView textView = (TextView) view;
+            CharSequence raw = textView.getText();
+            String value = raw == null ? "" : raw.toString().trim();
+            if (isEligibleMessageText(value)) {
+                int score = value.length();
+                String className = view.getClass().getName();
+                if (className.contains("Neat") || className.contains("Chatting")) score += 1000;
+                if (score > bestScore[0] || best[0] == null) {
+                    best[0] = textView;
+                    bestScore[0] = score;
+                }
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                findBestTextInTree(group.getChildAt(i), best, bestScore);
+            }
+        }
+        return best[0];
+    }
+
+    private static boolean isEligibleMessageText(String value) {
+        if (value == null || value.isEmpty()) return false;
+        switch (value) {
+            case "复制": case "转发": case "收藏": case "删除": case "多选":
+            case "引用": case "提醒": case "连续朗读": case "翻译": case "搜一搜":
+            case "分享到朋友圈": case "撤回": case "编辑":
+                return false;
+            default:
+                return value.length() >= 2;
+        }
     }
 
     private static TextView findBubbleInTree(View view, int[] visited) {
