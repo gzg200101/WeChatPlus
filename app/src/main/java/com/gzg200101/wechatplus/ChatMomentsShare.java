@@ -79,6 +79,7 @@ public final class ChatMomentsShare {
             int[] bubbleCount = new int[]{0};
             countVisibleBubbles(decor, bubbleCount, new int[]{0});
             String hitTarget = "none";
+            String hitPath = "none";
             if (bubble == null) {
                 // A long-press may land on the rounded bubble background or its
                 // chat-row container rather than on MMNeat7extView itself.
@@ -87,6 +88,7 @@ public final class ChatMomentsShare {
                 View touched = findViewAtScreenPoint(decor, x, y, new int[]{0});
                 if (touched != null) {
                     hitTarget = touched.getClass().getName();
+                    hitPath = describeViewPath(touched, 12);
                     View current = touched;
                     for (int level = 0; current != null && level < 16; level++) {
                         if (current.getClass().getName().startsWith(
@@ -103,7 +105,8 @@ public final class ChatMomentsShare {
                 diagnostic("touch ACTION_DOWN hit=none activity=" + activity.getClass().getName()
                         + " raw=" + x + "," + y + " decor=" + decor.getWidth() + "x"
                         + decor.getHeight() + " visited=" + visited[0]
-                        + " visibleBubbleCount=" + bubbleCount[0] + " hitTarget=" + hitTarget);
+                        + " visibleBubbleCount=" + bubbleCount[0] + " hitTarget=" + hitTarget
+                        + " hitPath=" + hitPath);
                 return;
             }
             CharSequence raw = bubble.getText();
@@ -157,6 +160,23 @@ public final class ChatMomentsShare {
             diagnostic("exact bubble touch capture skipped kind="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /** Describes view ancestry and screen bounds without reading message content. */
+    private static String describeViewPath(View view, int maxLevels) {
+        StringBuilder out = new StringBuilder();
+        View current = view;
+        for (int level = 0; current != null && level < maxLevels; level++) {
+            if (level > 0) out.append(">");
+            int[] location = new int[2];
+            current.getLocationOnScreen(location);
+            out.append(current.getClass().getName())
+                    .append("@").append(location[0]).append(",").append(location[1])
+                    .append(",").append(current.getWidth()).append("x").append(current.getHeight());
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return out.toString();
     }
 
     /** Finds the deepest visible view whose on-screen bounds contain the touch. */
