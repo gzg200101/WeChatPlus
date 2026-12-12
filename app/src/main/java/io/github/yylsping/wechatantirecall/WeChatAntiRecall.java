@@ -345,6 +345,33 @@ public final class WeChatAntiRecall extends XposedModule {
                         + touchHookError.getClass().getSimpleName());
             }
 
+            // Capture on the actual WeChat message text widget, rather than
+            // reverse-hit-testing the whole Activity hierarchy.
+            try {
+                Class<?> bubbleClass = Class.forName(
+                        "com.tencent.mm.ui.widget.MMNeat7extView", false, hostClassLoader);
+                Method bubbleDispatch = bubbleClass.getMethod(
+                        "dispatchTouchEvent", MotionEvent.class);
+                bubbleDispatch.setAccessible(true);
+                hook(bubbleDispatch)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.bubble.touch")
+                        .intercept(chain -> {
+                            Object target = chain.getThisObject();
+                            Object event = chain.getArg(0);
+                            if (target instanceof View && event instanceof MotionEvent
+                                    && Looper.myLooper() == Looper.getMainLooper()) {
+                                ChatMomentsShare.onBubbleTouch(
+                                        (View) target, (MotionEvent) event);
+                            }
+                            return chain.proceed();
+                        });
+                info("[ChatMomentsShare] exact MMNeat7extView touch hook installed");
+            } catch (Throwable bubbleTouchError) {
+                info("[ChatMomentsShare] exact bubble touch hook unavailable: "
+                        + bubbleTouchError.getClass().getSimpleName());
+            }
+
             for (Method candidate : View.class.getDeclaredMethods()) {
                 if (!"performLongClick".equals(candidate.getName())
                         || candidate.getReturnType() != boolean.class) continue;
