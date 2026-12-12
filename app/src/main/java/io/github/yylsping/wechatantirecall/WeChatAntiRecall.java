@@ -271,6 +271,10 @@ public final class WeChatAntiRecall extends XposedModule {
                         Object receiver = chain.getThisObject();
                         Context attachContext = receiver instanceof Context
                                 ? (Context) receiver : (Context) chain.getArg(0);
+                        info("Application.attach callback reached; receiver="
+                                + (receiver == null ? "null" : receiver.getClass().getName())
+                                + " context=" + (attachContext == null
+                                        ? "null" : attachContext.getClass().getName()));
                         installBusinessHooks(attachContext, param.getClassLoader());
                         return result;
                     });
@@ -281,7 +285,12 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     private void installBusinessHooks(Context context, ClassLoader loader) {
-        if (!businessHooksInstalled.compareAndSet(false, true)) return;
+        if (!businessHooksInstalled.compareAndSet(false, true)) {
+            info("business hook initialization skipped: already entered");
+            return;
+        }
+        info("business hook initialization entered; context="
+                + (context == null ? "null" : context.getClass().getName()));
         try {
             // The Application receiver is already initialized by attachBaseContext().
             // Prefer it directly; its getApplicationContext() can be null until
@@ -294,9 +303,12 @@ public final class WeChatAntiRecall extends XposedModule {
             hostContext = appContext;
             try {
                 if (appContext instanceof Application) {
+                    info("Share UI probe installation starting");
                     ShareUiProbe.install((Application) appContext);
+                    info("Share UI probe installation completed");
                 } else {
-                    info("Share UI probe skipped: Application context unavailable");
+                    info("Share UI probe skipped: Application context unavailable; actual="
+                            + appContext.getClass().getName());
                 }
             } catch (Throwable shareProbeError) {
                 failure("Share UI probe installation failed", shareProbeError);
@@ -347,7 +359,9 @@ public final class WeChatAntiRecall extends XposedModule {
     private void hookMomentsTimestampProbe(ClassLoader loader) {
         if (!momentsProbeHookInstalled.compareAndSet(false, true)) return;
         try {
-            final Context app = hostContext == null ? null : hostContext.getApplicationContext();
+            final Context app = hostContext instanceof Application
+                    ? hostContext
+                    : (hostContext == null ? null : hostContext.getApplicationContext());
             if (!(app instanceof Application)) {
                 throw new IllegalStateException("WeChat Application context unavailable");
             }
@@ -387,6 +401,7 @@ public final class WeChatAntiRecall extends XposedModule {
             persistMomentsDiagnostic(app, "[朋友圈诊断] 探针已启动；等待进入朋友圈页面。");
             info("Moments timestamp lifecycle probe registered");
         } catch (Throwable error) {
+            momentsProbeHookInstalled.set(false);
             failure("Moments timestamp probe registration failed", error);
             persistMomentsDiagnostic(hostContext,
                     "[朋友圈诊断] 探针启动失败：" + error.getClass().getName());
