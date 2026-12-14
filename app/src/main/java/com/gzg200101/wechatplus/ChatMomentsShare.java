@@ -58,6 +58,61 @@ public final class ChatMomentsShare {
         android.util.Log.i(TAG, message);
     }
 
+
+    /**
+     * Read-only diagnostic for the video widget's ancestor views. Logs only
+     * class/member signatures and safe view structure metadata, never field
+     * values, message content, file paths, or account identifiers.
+     */
+    public static void logVideoAncestorShapes(View target) {
+        if (target == null) return;
+        View current = target;
+        for (int level = 0; current != null && level < 8; level++) {
+            try {
+                Class<?> type = current.getClass();
+                StringBuilder line = new StringBuilder("[video-ancestor] level=")
+                        .append(level).append(" shape=").append(type.getName())
+                        .append("{fields=");
+                java.lang.reflect.Field[] fields = type.getDeclaredFields();
+                int fieldCount = Math.min(fields.length, 18);
+                for (int i = 0; i < fieldCount; i++) {
+                    if (i > 0) line.append(",");
+                    line.append(fields[i].getName()).append(":")
+                            .append(fields[i].getType().getName());
+                }
+                if (fields.length > fieldCount) line.append(",...");
+                line.append(";methods=");
+                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+                int methodCount = Math.min(methods.length, 22);
+                for (int i = 0; i < methodCount; i++) {
+                    if (i > 0) line.append(",");
+                    java.lang.reflect.Method method = methods[i];
+                    line.append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int p = 0; p < params.length; p++) {
+                        if (p > 0) line.append("|");
+                        line.append(params[p].getName());
+                    }
+                    line.append("):").append(method.getReturnType().getName());
+                }
+                if (methods.length > methodCount) line.append(",...");
+                line.append("} viewSize=").append(current.getWidth())
+                        .append("x").append(current.getHeight())
+                        .append(" children=")
+                        .append(current instanceof ViewGroup
+                                ? ((ViewGroup) current).getChildCount() : 0);
+                Object tag = current.getTag();
+                line.append(" tagClass=").append(tag == null ? "null" : tag.getClass().getName());
+                diagnostic(line.toString());
+            } catch (Throwable error) {
+                diagnostic("[video-ancestor] level=" + level + " skipped="
+                        + error.getClass().getSimpleName());
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+    }
+
     private ChatMomentsShare() { }
 
     /**
