@@ -13,6 +13,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -481,37 +482,89 @@ public final class ChatMomentsShare {
         }
     }
 
-    /** Reads the message widget directly, including non-TextView WeChat implementations. */
+    /** Reads the message widget directly, including WeChat's custom non-TextView widget. */
     private static String readBubbleText(View source) {
         if (source instanceof TextView) {
             CharSequence value = ((TextView) source).getText();
             return value == null ? "" : value.toString();
         }
+
+        // MMNeat7extView in this WeChat build is not a TextView and exposes no
+        // getText() method. Ask Android's accessibility representation first.
         try {
-            java.lang.reflect.Method method = source.getClass().getMethod("getText");
-            method.setAccessible(true);
-            Object value = method.invoke(source);
-            return value instanceof CharSequence ? value.toString()
-                    : (value == null ? "" : value.toString());
-        } catch (Throwable ignored) { }
+            AccessibilityNodeInfo node = source.createAccessibilityNodeInfo();
+            if (node != null) {
+                CharSequence value = node.getText();
+                if (value != null && !value.toString().trim().isEmpty()) {
+                    String result = value.toString();
+                    diagnostic("direct bubble text read via=accessibility length=" + result.length());
+                    return result;
+                }
+                CharSequence description = node.getContentDescription();
+                if (description != null && !description.toString().trim().isEmpty()) {
+                    String result = description.toString();
+                    diagnostic("direct bubble text read via=accessibility-description length=" + result.length());
+                    return result;
+                }
+            }
+        } catch (Throwable error) {
+            diagnostic("direct bubble accessibility read failed kind="
+                    + error.getClass().getSimpleName());
+        }
+
+        // Try only conventional, zero-argument text accessors. Do not invoke
+        // arbitrary methods on WeChat's view object.
+        String[] getterNames = {"getText", "getTextContent", "getPlainText",
+                "getTextString", "getContentText", "getSpannableText"};
         Class<?> type = source.getClass();
         while (type != null && type != Object.class) {
-            try {
-                java.lang.reflect.Method method = type.getDeclaredMethod("getText");
-                method.setAccessible(true);
-                Object value = method.invoke(source);
-                return value instanceof CharSequence ? value.toString()
-                        : (value == null ? "" : value.toString());
-            } catch (NoSuchMethodException ignored) {
-                type = type.getSuperclass();
-            } catch (Throwable error) {
-                diagnostic("direct bubble getText failed kind="
-                        + error.getClass().getSimpleName());
-                return "";
+            for (String getterName : getterNames) {
+                try {
+                    java.lang.reflect.Method method = type.getDeclaredMethod(getterName);
+                    if (method.getParameterTypes().length != 0) continue;
+                    Class<?> resultType = method.getReturnType();
+                    if (!CharSequence.class.isAssignableFrom(resultType)
+                            && resultType != String.class) continue;
+                    method.setAccessible(true);
+                    Object value = method.invoke(source);
+                    if (value != null && !value.toString().trim().isEmpty()) {
+                        String result = value.toString();
+                        diagnostic("direct bubble text read via=method:" + getterName
+                                + " length=" + result.length());
+                        return result;
+                    }
+                } catch (NoSuchMethodException ignored) {
+                } catch (Throwable error) {
+                    diagnostic("direct bubble getter failed name=" + getterName
+                            + " kind=" + error.getClass().getSimpleName());
+                }
             }
+
+            // Some WeChat custom text widgets keep their rendered source in a
+            // CharSequence/String field instead of exposing a getter.
+            try {
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    Class<?> fieldType = field.getType();
+                    if (!CharSequence.class.isAssignableFrom(fieldType)
+                            && fieldType != String.class) continue;
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(source);
+                        if (value != null && !value.toString().trim().isEmpty()) {
+                            String result = value.toString();
+                            diagnostic("direct bubble text read via=field:"
+                                    + type.getSimpleName() + "." + field.getName()
+                                    + " length=" + result.length());
+                            return result;
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            } catch (Throwable ignored) { }
+            type = type.getSuperclass();
         }
-        diagnostic("direct bubble getText method unavailable view="
-                + source.getClass().getName());
+
+        diagnostic("direct bubble text unavailable view=" + source.getClass().getName()
+                + " accessibility=empty; inspect custom widget internals required");
         return "";
     }
 
