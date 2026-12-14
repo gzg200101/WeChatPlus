@@ -372,6 +372,56 @@ public final class WeChatAntiRecall extends XposedModule {
                         + bubbleTouchError.getClass().getSimpleName());
             }
 
+            // Target the concrete video message view observed in WeChat 8.0.80.
+            // This bypasses Activity-level hit testing, which is unreliable when
+            // WeChat's taskbar/multitask container applies view transforms.
+            try {
+                Class<?> videoViewClass = Class.forName(
+                        "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingVideoMvvmView",
+                        false, hostClassLoader);
+                Method videoDispatch = videoViewClass.getMethod(
+                        "dispatchTouchEvent", MotionEvent.class);
+                hook(videoDispatch)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.video-view.touch")
+                        .intercept(chain -> {
+                            try {
+                                Object receiver = chain.getThisObject();
+                                Object event = chain.getArg(0);
+                                if (receiver instanceof View && event instanceof MotionEvent
+                                        && ((MotionEvent) event).getActionMasked()
+                                                == MotionEvent.ACTION_DOWN
+                                        && Looper.myLooper() == Looper.getMainLooper()) {
+                                    View target = (View) receiver;
+                                    int[] location = new int[2];
+                                    target.getLocationOnScreen(location);
+                                    StringBuilder ancestry = new StringBuilder();
+                                    View current = target;
+                                    for (int level = 0; current != null && level < 9; level++) {
+                                        if (level > 0) ancestry.append(">");
+                                        ancestry.append(current.getClass().getName())
+                                                .append("@").append(current.getWidth())
+                                                .append("x").append(current.getHeight());
+                                        ViewParent parent = current.getParent();
+                                        current = parent instanceof View ? (View) parent : null;
+                                    }
+                                    info("[ChatMomentsShare][video-view-touch] ACTION_DOWN"
+                                            + " screen=" + location[0] + "," + location[1]
+                                            + " size=" + target.getWidth() + "x"
+                                            + target.getHeight() + " ancestry=" + ancestry);
+                                }
+                            } catch (Throwable probeError) {
+                                info("[ChatMomentsShare][video-view-touch] probe skipped: "
+                                        + probeError.getClass().getSimpleName());
+                            }
+                            return chain.proceed();
+                        });
+                info("[ChatMomentsShare] exact ChattingVideoMvvmView touch probe installed");
+            } catch (Throwable videoProbeError) {
+                info("[ChatMomentsShare] video view touch probe unavailable: "
+                        + videoProbeError.getClass().getSimpleName());
+            }
+
             for (Method candidate : View.class.getDeclaredMethods()) {
                 if (!"performLongClick".equals(candidate.getName())
                         || candidate.getReturnType() != boolean.class) continue;
