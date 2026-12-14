@@ -458,8 +458,13 @@ public final class ChatMomentsShare {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setComponent(new ComponentName("com.tencent.mm",
                     "com.tencent.mm.ui.tools.ShareToTimeLineUI"));
-            intent.setType("text/plain");
+            // WeChat's Moments receiver expects image/* even for a text-only post.
+            // Kdescription carries the caption; Ksnsupload_empty_img marks the
+            // intentional no-image case. Keep EXTRA_TEXT for compatibility.
+            intent.setType("image/*");
             intent.putExtra(Intent.EXTRA_TEXT, text);
+            intent.putExtra("Kdescription", text);
+            intent.putExtra("Ksnsupload_empty_img", true);
             Context context = root.getContext();
             Context launchContext = context;
             while (launchContext instanceof ContextWrapper
