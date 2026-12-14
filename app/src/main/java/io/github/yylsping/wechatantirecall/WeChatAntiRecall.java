@@ -457,10 +457,21 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 + holderError.getClass().getSimpleName());
                                     }
                                     Class<?> holderClass = holder == null ? null : holder.getClass();
+                                    Class<?> modelClass = null;
+                                    try {
+                                        Field modelField = videoViewClass.getDeclaredField("h");
+                                        modelField.setAccessible(true);
+                                        Object model = modelField.get(receiver);
+                                        modelClass = model == null ? null : model.getClass();
+                                    } catch (Throwable modelError) {
+                                        info("[ChatMomentsShare][video-model] field inspection failed: "
+                                                + modelError.getClass().getSimpleName());
+                                    }
                                     info("[ChatMomentsShare][video-view-shape] view="
                                             + describeClassShape(videoViewClass)
                                             + " row=" + describeClassShape(rowClass)
-                                            + " holder=" + describeClassShape(holderClass));
+                                            + " holder=" + describeClassShape(holderClass)
+                                            + " model=" + describeClassShape(modelClass));
                                 }
                             } catch (Throwable probeError) {
                                 info("[ChatMomentsShare][video-view-touch] probe skipped: "
