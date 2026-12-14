@@ -103,6 +103,9 @@ public final class ChatMomentsShare {
                                 ? ((ViewGroup) current).getChildCount() : 0);
                 Object tag = current.getTag();
                 line.append(" tagClass=").append(tag == null ? "null" : tag.getClass().getName());
+                if (tag != null && level == 6) {
+                    line.append(" tagShape=").append(describeDiagnosticObjectShape(tag));
+                }
                 diagnostic(line.toString());
             } catch (Throwable error) {
                 diagnostic("[video-ancestor] level=" + level + " skipped="
@@ -110,6 +113,45 @@ public final class ChatMomentsShare {
             }
             ViewParent parent = current.getParent();
             current = parent instanceof View ? (View) parent : null;
+        }
+    }
+
+    /**
+     * Describes a non-View tag object's declared member signatures only.
+     * Never reads field values or invokes methods.
+     */
+    private static String describeDiagnosticObjectShape(Object value) {
+        if (value == null) return "null";
+        try {
+            Class<?> type = value.getClass();
+            StringBuilder out = new StringBuilder(type.getName()).append("{fields=");
+            java.lang.reflect.Field[] fields = type.getDeclaredFields();
+            int fieldCount = Math.min(fields.length, 24);
+            for (int i = 0; i < fieldCount; i++) {
+                if (i > 0) out.append(",");
+                out.append(fields[i].getName()).append(":")
+                        .append(fields[i].getType().getName());
+            }
+            if (fields.length > fieldCount) out.append(",...");
+            out.append(";methods=");
+            java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+            int methodCount = Math.min(methods.length, 28);
+            for (int i = 0; i < methodCount; i++) {
+                if (i > 0) out.append(",");
+                java.lang.reflect.Method method = methods[i];
+                out.append(method.getName()).append("(");
+                Class<?>[] params = method.getParameterTypes();
+                for (int p = 0; p < params.length; p++) {
+                    if (p > 0) out.append("|");
+                    out.append(params[p].getName());
+                }
+                out.append("):").append(method.getReturnType().getName());
+            }
+            if (methods.length > methodCount) out.append(",...");
+            return out.append("}").toString();
+        } catch (Throwable error) {
+            return value.getClass().getName() + "{shape-error="
+                    + error.getClass().getSimpleName() + "}";
         }
     }
 
