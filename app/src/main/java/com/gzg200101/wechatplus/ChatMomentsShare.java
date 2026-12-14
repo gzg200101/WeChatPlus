@@ -105,6 +105,8 @@ public final class ChatMomentsShare {
                 line.append(" tagClass=").append(tag == null ? "null" : tag.getClass().getName());
                 if (tag != null && level == 6) {
                     line.append(" tagShape=").append(describeDiagnosticObjectShape(tag));
+                    line.append(" tagTypeDeps=").append(describeDiagnosticTypeDependencies(
+                            tag.getClass()));
                 }
                 diagnostic(line.toString());
             } catch (Throwable error) {
@@ -153,6 +155,65 @@ public final class ChatMomentsShare {
             return value.getClass().getName() + "{shape-error="
                     + error.getClass().getSimpleName() + "}";
         }
+    }
+
+    /**
+     * Logs signatures of non-platform types referenced by the video row tag.
+     * This is class metadata only: no fields are read and no methods are invoked.
+     */
+    private static String describeDiagnosticTypeDependencies(Class<?> owner) {
+        StringBuilder out = new StringBuilder("[");
+        java.util.LinkedHashSet<Class<?>> types = new java.util.LinkedHashSet<>();
+        try {
+            for (java.lang.reflect.Field field : owner.getDeclaredFields()) {
+                Class<?> type = field.getType();
+                if (!type.isPrimitive() && !type.getName().startsWith("java.")
+                        && !type.getName().startsWith("android.")) types.add(type);
+            }
+            for (java.lang.reflect.Method method : owner.getDeclaredMethods()) {
+                Class<?> result = method.getReturnType();
+                if (!result.isPrimitive() && result != Void.TYPE
+                        && !result.getName().startsWith("java.")
+                        && !result.getName().startsWith("android.")) types.add(result);
+                for (Class<?> param : method.getParameterTypes()) {
+                    if (!param.isPrimitive() && !param.getName().startsWith("java.")
+                            && !param.getName().startsWith("android.")) types.add(param);
+                }
+            }
+            int count = 0;
+            for (Class<?> type : types) {
+                if (count++ >= 12) { out.append("..."); break; }
+                if (count > 1) out.append(";");
+                out.append(type.getName()).append("{fields=");
+                java.lang.reflect.Field[] fields = type.getDeclaredFields();
+                int fc = Math.min(fields.length, 18);
+                for (int i = 0; i < fc; i++) {
+                    if (i > 0) out.append(",");
+                    out.append(fields[i].getName()).append(":")
+                            .append(fields[i].getType().getName());
+                }
+                if (fields.length > fc) out.append(",...");
+                out.append(";methods=");
+                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+                int mc = Math.min(methods.length, 20);
+                for (int i = 0; i < mc; i++) {
+                    if (i > 0) out.append(",");
+                    java.lang.reflect.Method method = methods[i];
+                    out.append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int p = 0; p < params.length; p++) {
+                        if (p > 0) out.append("|");
+                        out.append(params[p].getName());
+                    }
+                    out.append("):").append(method.getReturnType().getName());
+                }
+                if (methods.length > mc) out.append(",...");
+                out.append("}");
+            }
+        } catch (Throwable error) {
+            out.append("shape-error=").append(error.getClass().getSimpleName());
+        }
+        return out.append("]").toString();
     }
 
     private ChatMomentsShare() { }
