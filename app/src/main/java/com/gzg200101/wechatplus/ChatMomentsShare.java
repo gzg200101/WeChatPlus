@@ -90,6 +90,7 @@ public final class ChatMomentsShare {
                 if (touched != null) {
                     hitTarget = touched.getClass().getName();
                     hitPath = describeViewPath(touched, 12);
+                    String mediaTree = describeChatItemTree(touched);
                     View current = touched;
                     for (int level = 0; current != null && level < 16; level++) {
                         if (current.getClass().getName().startsWith(
@@ -107,7 +108,8 @@ public final class ChatMomentsShare {
                         + " raw=" + x + "," + y + " decor=" + decor.getWidth() + "x"
                         + decor.getHeight() + " visited=" + visited[0]
                         + " visibleBubbleCount=" + bubbleCount[0] + " hitTarget=" + hitTarget
-                        + " hitPath=" + hitPath);
+                        + " hitPath=" + hitPath
+                        + " mediaTree=" + (touched == null ? "none" : describeChatItemTree(touched)));
                 return;
             }
             CharSequence raw = bubble.getText();
@@ -178,6 +180,50 @@ public final class ChatMomentsShare {
             current = parent instanceof View ? (View) parent : null;
         }
         return out.toString();
+    }
+
+    /**
+     * Read-only media-row probe for image/video messages. It emits view class names,
+     * resource entry names, dimensions and tag class names only; never reads message
+     * text, file paths, URLs, account identifiers, or tag values.
+     */
+    private static String describeChatItemTree(View touched) {
+        if (touched == null) return "none";
+        View row = touched;
+        for (int level = 0; row != null && level < 16; level++) {
+            if (row.getClass().getName().startsWith(
+                    "com.tencent.mm.ui.chatting.viewitems.")) break;
+            ViewParent parent = row.getParent();
+            row = parent instanceof View ? (View) parent : null;
+        }
+        if (row == null) return "chat-row-not-found";
+        StringBuilder out = new StringBuilder();
+        appendMediaTree(row, out, new int[]{0});
+        return out.toString();
+    }
+
+    private static void appendMediaTree(View view, StringBuilder out, int[] visited) {
+        if (view == null || visited[0] >= 48) return;
+        visited[0]++;
+        if (out.length() > 0) out.append(";");
+        out.append(view.getClass().getName());
+        int id = view.getId();
+        if (id != View.NO_ID) {
+            try {
+                out.append("#").append(view.getResources().getResourceEntryName(id));
+            } catch (Throwable ignored) {
+                out.append("#id").append(id);
+            }
+        }
+        out.append("@").append(view.getWidth()).append("x").append(view.getHeight());
+        Object tag = view.getTag();
+        if (tag != null) out.append("{tag=").append(tag.getClass().getName()).append("}");
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount() && visited[0] < 48; i++) {
+                appendMediaTree(group.getChildAt(i), out, visited);
+            }
+        }
     }
 
     /** Finds the deepest visible view whose on-screen bounds contain the touch. */
