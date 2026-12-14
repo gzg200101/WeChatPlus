@@ -472,6 +472,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                             + " row=" + describeClassShape(rowClass)
                                             + " holder=" + describeClassShape(holderClass)
                                             + " model=" + describeClassShape(modelClass));
+                                    ChatMomentsShare.logVideoAncestorShapes(target);
                                 }
                             } catch (Throwable probeError) {
                                 info("[ChatMomentsShare][video-view-touch] probe skipped: "
