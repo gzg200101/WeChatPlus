@@ -81,16 +81,18 @@ public final class ChatMomentsShare {
             countVisibleBubbles(decor, bubbleCount, new int[]{0});
             String hitTarget = "none";
             String hitPath = "none";
+            String mediaTree = "none";
+            View touched = null;
             if (bubble == null) {
                 // A long-press may land on the rounded bubble background or its
                 // chat-row container rather than on MMNeat7extView itself.
                 // Resolve the deepest view under the finger, then search only
                 // its enclosing WeChat chat-item row for the actual text widget.
-                View touched = findViewAtScreenPoint(decor, x, y, new int[]{0});
+                touched = findViewAtScreenPoint(decor, x, y, new int[]{0});
                 if (touched != null) {
                     hitTarget = touched.getClass().getName();
                     hitPath = describeViewPath(touched, 12);
-                    String mediaTree = describeChatItemTree(touched);
+                    mediaTree = describeChatItemTree(touched);
                     View current = touched;
                     for (int level = 0; current != null && level < 16; level++) {
                         if (current.getClass().getName().startsWith(
@@ -109,7 +111,7 @@ public final class ChatMomentsShare {
                         + decor.getHeight() + " visited=" + visited[0]
                         + " visibleBubbleCount=" + bubbleCount[0] + " hitTarget=" + hitTarget
                         + " hitPath=" + hitPath
-                        + " mediaTree=" + (touched == null ? "none" : describeChatItemTree(touched)));
+                        + " mediaTree=" + mediaTree);
                 return;
             }
             CharSequence raw = bubble.getText();
