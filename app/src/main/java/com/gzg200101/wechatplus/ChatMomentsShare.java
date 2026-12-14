@@ -261,16 +261,20 @@ public final class ChatMomentsShare {
             TextView candidate = findSelectedBubbleText(source);
             if (candidate == null) candidate = findBestTextInTree(source, new TextView[]{null}, new int[]{-1}, new int[]{0});
             if (candidate == null) {
-                android.util.Log.d(TAG, via + " contains no eligible text view; root="
+                diagnostic(via + " capture miss: no message text view; root="
                         + source.getClass().getName());
                 return;
             }
             CharSequence raw = candidate.getText();
             String value = raw == null ? "" : raw.toString().trim();
-            if (value.isEmpty()) return;
+            if (value.isEmpty()) {
+                diagnostic(via + " capture miss: selected TextView is empty; view="
+                        + candidate.getClass().getName());
+                return;
+            }
             selectedValue = value;
             selectedAt = SystemClock.uptimeMillis();
-            android.util.Log.i(TAG, "selected message text cached via=" + via
+            diagnostic("message text cached via=" + via
                     + " view=" + candidate.getClass().getName()
                     + " length=" + value.length());
         } catch (Throwable error) {
@@ -422,11 +426,15 @@ public final class ChatMomentsShare {
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
         String text = selectedValue;
-        if (text == null || text.trim().isEmpty()
-                || SystemClock.uptimeMillis() - selectedAt > 30000L) {
+        long ageMs = selectedAt == 0L ? -1L : SystemClock.uptimeMillis() - selectedAt;
+        if (text == null || text.trim().isEmpty() || ageMs < 0L || ageMs > 30000L) {
+            diagnostic("share click rejected: cached=" + (text != null && !text.trim().isEmpty())
+                    + " ageMs=" + ageMs + " reason="
+                    + (text == null || text.trim().isEmpty() ? "empty" : "expired"));
             toast(root, "请重新长按一条文字消息");
             return;
         }
+        diagnostic("share click accepted: textLength=" + text.length() + " ageMs=" + ageMs);
         try {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setComponent(new ComponentName("com.tencent.mm",
