@@ -300,6 +300,39 @@ public final class WeChatAntiRecall extends XposedModule {
      * (Play 3202) chat long-press popup. The helper only acts when the selected
      * bubble is a known chat text view and the popup matches the exact build.
      */
+    private static String describeClassShape(Class<?> type) {
+        if (type == null) return "none";
+        StringBuilder out = new StringBuilder(type.getName()).append("{fields=");
+        try {
+            java.lang.reflect.Field[] fields = type.getDeclaredFields();
+            int count = Math.min(fields.length, 30);
+            for (int i = 0; i < count; i++) {
+                if (i > 0) out.append(",");
+                out.append(fields[i].getName()).append(":")
+                        .append(fields[i].getType().getName());
+            }
+            if (fields.length > count) out.append(",...");
+        } catch (Throwable ignored) { out.append("unavailable"); }
+        out.append(";methods=");
+        try {
+            java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+            int count = Math.min(methods.length, 35);
+            for (int i = 0; i < count; i++) {
+                if (i > 0) out.append(",");
+                java.lang.reflect.Method method = methods[i];
+                out.append(method.getName()).append("(");
+                Class<?>[] params = method.getParameterTypes();
+                for (int p = 0; p < params.length; p++) {
+                    if (p > 0) out.append("|");
+                    out.append(params[p].getName());
+                }
+                out.append("):").append(method.getReturnType().getName());
+            }
+            if (methods.length > count) out.append(",...");
+        } catch (Throwable ignored) { out.append("unavailable"); }
+        return out.append("}").toString();
+    }
+
     private void installChatMomentsShareHooks(long versionCode) {
         if (versionCode != 3202L) {
             info("[ChatMomentsShare] skipped: no exact menu mapping for versionCode=" + versionCode);
@@ -388,7 +421,8 @@ public final class WeChatAntiRecall extends XposedModule {
                             try {
                                 Object receiver = chain.getThisObject();
                                 Object event = chain.getArg(0);
-                                if (receiver instanceof View && event instanceof MotionEvent
+                                if (receiver != null && receiver.getClass() == videoViewClass
+                                        && receiver instanceof View && event instanceof MotionEvent
                                         && ((MotionEvent) event).getActionMasked()
                                                 == MotionEvent.ACTION_DOWN
                                         && Looper.myLooper() == Looper.getMainLooper()) {
@@ -397,11 +431,16 @@ public final class WeChatAntiRecall extends XposedModule {
                                     target.getLocationOnScreen(location);
                                     StringBuilder ancestry = new StringBuilder();
                                     View current = target;
-                                    for (int level = 0; current != null && level < 9; level++) {
+                                    Class<?> rowClass = null;
+                                    for (int level = 0; current != null && level < 12; level++) {
                                         if (level > 0) ancestry.append(">");
                                         ancestry.append(current.getClass().getName())
                                                 .append("@").append(current.getWidth())
                                                 .append("x").append(current.getHeight());
+                                        if (current != target && current.getClass().getName()
+                                                .startsWith("com.tencent.mm.ui.chatting.viewitems.")) {
+                                            rowClass = current.getClass();
+                                        }
                                         ViewParent parent = current.getParent();
                                         current = parent instanceof View ? (View) parent : null;
                                     }
@@ -409,6 +448,9 @@ public final class WeChatAntiRecall extends XposedModule {
                                             + " screen=" + location[0] + "," + location[1]
                                             + " size=" + target.getWidth() + "x"
                                             + target.getHeight() + " ancestry=" + ancestry);
+                                    info("[ChatMomentsShare][video-view-shape] view="
+                                            + describeClassShape(videoViewClass)
+                                            + " row=" + describeClassShape(rowClass));
                                 }
                             } catch (Throwable probeError) {
                                 info("[ChatMomentsShare][video-view-touch] probe skipped: "
