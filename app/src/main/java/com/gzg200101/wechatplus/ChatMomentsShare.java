@@ -258,6 +258,24 @@ public final class ChatMomentsShare {
     private static void captureFromView(View source, String via) {
         if (source == null) return;
         try {
+            // In WeChat 8.0.80 the long-press callback can pass the message
+            // widget itself. MMNeat7extView is not guaranteed to extend
+            // android.widget.TextView, so do not search its children first.
+            if (BUBBLE_CLASS.equals(source.getClass().getName())) {
+                String directValue = readBubbleText(source);
+                if (directValue != null && !directValue.trim().isEmpty()) {
+                    String value = directValue.trim();
+                    selectedValue = value;
+                    selectedAt = SystemClock.uptimeMillis();
+                    diagnostic("message text cached via=" + via
+                            + "-direct-bubble view=" + source.getClass().getName()
+                            + " length=" + value.length());
+                } else {
+                    diagnostic(via + " capture miss: direct message view text unavailable"
+                            + " view=" + source.getClass().getName());
+                }
+                return;
+            }
             TextView candidate = findSelectedBubbleText(source);
             if (candidate == null) candidate = findBestTextInTree(source, new TextView[]{null}, new int[]{-1}, new int[]{0});
             if (candidate == null) {
@@ -461,6 +479,40 @@ public final class ChatMomentsShare {
                     + error.getClass().getSimpleName());
             toast(root, "暂时无法打开微信朋友圈编辑页");
         }
+    }
+
+    /** Reads the message widget directly, including non-TextView WeChat implementations. */
+    private static String readBubbleText(View source) {
+        if (source instanceof TextView) {
+            CharSequence value = ((TextView) source).getText();
+            return value == null ? "" : value.toString();
+        }
+        try {
+            java.lang.reflect.Method method = source.getClass().getMethod("getText");
+            method.setAccessible(true);
+            Object value = method.invoke(source);
+            return value instanceof CharSequence ? value.toString()
+                    : (value == null ? "" : value.toString());
+        } catch (Throwable ignored) { }
+        Class<?> type = source.getClass();
+        while (type != null && type != Object.class) {
+            try {
+                java.lang.reflect.Method method = type.getDeclaredMethod("getText");
+                method.setAccessible(true);
+                Object value = method.invoke(source);
+                return value instanceof CharSequence ? value.toString()
+                        : (value == null ? "" : value.toString());
+            } catch (NoSuchMethodException ignored) {
+                type = type.getSuperclass();
+            } catch (Throwable error) {
+                diagnostic("direct bubble getText failed kind="
+                        + error.getClass().getSimpleName());
+                return "";
+            }
+        }
+        diagnostic("direct bubble getText method unavailable view="
+                + source.getClass().getName());
+        return "";
     }
 
     private static TextView findSelectedBubbleText(View target) {
