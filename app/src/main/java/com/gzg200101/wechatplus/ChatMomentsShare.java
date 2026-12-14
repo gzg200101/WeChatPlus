@@ -191,21 +191,23 @@ public final class ChatMomentsShare {
      */
     private static String describeChatItemTree(View touched) {
         if (touched == null) return "none";
-        View row = touched;
-        for (int level = 0; row != null && level < 16; level++) {
-            if (row.getClass().getName().startsWith(
-                    "com.tencent.mm.ui.chatting.viewitems.")) break;
-            ViewParent parent = row.getParent();
-            row = parent instanceof View ? (View) parent : null;
+        // The hit-test can land on a transformed/oversized FrameLayout in
+        // LauncherUI. Do not assume WeChat's obfuscated row class package.
+        // Walk to this Activity's decor root and describe a bounded view tree.
+        View root = touched;
+        for (int level = 0; level < 24; level++) {
+            ViewParent parent = root.getParent();
+            if (!(parent instanceof View)) break;
+            root = (View) parent;
         }
-        if (row == null) return "chat-row-not-found";
-        StringBuilder out = new StringBuilder();
-        appendMediaTree(row, out, new int[]{0});
+        StringBuilder out = new StringBuilder("root=");
+        out.append(root.getClass().getName());
+        appendMediaTree(root, out, new int[]{0});
         return out.toString();
     }
 
     private static void appendMediaTree(View view, StringBuilder out, int[] visited) {
-        if (view == null || visited[0] >= 48) return;
+        if (view == null || visited[0] >= 180) return;
         visited[0]++;
         if (out.length() > 0) out.append(";");
         out.append(view.getClass().getName());
@@ -217,15 +219,19 @@ public final class ChatMomentsShare {
                 out.append("#id").append(id);
             }
         }
-        out.append("@").append(view.getWidth()).append("x").append(view.getHeight());
-        Object tag = view.getTag();
-        if (tag != null) out.append("{tag=").append(tag.getClass().getName()).append("}");
+        int[] location = new int[2];
+        try { view.getLocationOnScreen(location); } catch (Throwable ignored) { }
+        out.append("@").append(location[0]).append(",").append(location[1])
+                .append(":").append(view.getWidth()).append("x").append(view.getHeight())
+                .append(view.getVisibility() == View.VISIBLE ? "[V]" : "[H]");
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount() && visited[0] < 48; i++) {
+            out.append("{children=").append(group.getChildCount()).append("}");
+            for (int i = 0; i < group.getChildCount() && visited[0] < 180; i++) {
                 appendMediaTree(group.getChildAt(i), out, visited);
             }
         }
+        // Deliberately omit text, content descriptions, tags and image contents.
     }
 
     /** Finds the deepest visible view whose on-screen bounds contain the touch. */
