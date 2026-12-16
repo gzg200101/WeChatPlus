@@ -142,6 +142,19 @@ public final class ChatMomentsShare {
                                 + describeInstanceFieldRuntimeTypes(viewModel, 48));
                         diagnostic("[video-viewmodel-methods] "
                                 + describeDeclaredMethodSignatures(viewModel, 48));
+                        // Inspect only the two already-observed ViewModel references:
+                        // q is z61.k0 (video state), e is ob6.p (possibly late-bound media pipeline).
+                        // No unknown methods are invoked and no raw field values are logged.
+                        Object videoStatus = readNativeField(viewModel, "q");
+                        Object mediaPipeline = readNativeField(viewModel, "e");
+                        diagnostic("[video-status-fields] "
+                                + describeInstanceFieldRuntimeTypes(videoStatus, 48));
+                        diagnostic("[video-status-methods] "
+                                + describeDeclaredMethodSignatures(videoStatus, 48));
+                        diagnostic("[video-media-pipeline-fields] "
+                                + describeInstanceFieldRuntimeTypes(mediaPipeline, 48));
+                        diagnostic("[video-media-pipeline-methods] "
+                                + describeDeclaredMethodSignatures(mediaPipeline, 48));
                         diagnostic("[video-state-fields] "
                                 + describeInstanceFieldRuntimeTypes(videoState, 48));
                         diagnostic("[video-state-methods] "
