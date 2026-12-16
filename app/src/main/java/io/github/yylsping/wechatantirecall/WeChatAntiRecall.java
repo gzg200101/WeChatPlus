@@ -154,6 +154,51 @@ public final class WeChatAntiRecall extends XposedModule {
         return null;
     }
 
+    /**
+     * Read-only compatibility check for the 8.0.80 (3204) update.
+     * Resolves the previous 3202 reflection map without installing or invoking hooks.
+     */
+    private void diagnose3204Compatibility(ClassLoader loader) {
+        VersionSpec previous = null;
+        for (VersionSpec candidate : SUPPORTED_VERSIONS) {
+            if ("8.0.80".equals(candidate.versionName) && candidate.versionCode == 3202L) {
+                previous = candidate;
+                break;
+            }
+        }
+        if (previous == null) {
+            info("[3204-diagnostic] previous 3202 mapping unavailable");
+            return;
+        }
+        try {
+            ReflectionCache.resolve(loader, previous);
+            info("[3204-diagnostic] 3202 reflection map resolves on 3204; dry-run only, no hooks installed");
+        } catch (Throwable error) {
+            Throwable cause = error;
+            while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+            info("[3204-diagnostic] 3202 reflection map mismatch: "
+                    + cause.getClass().getSimpleName() + ":"
+                    + String.valueOf(cause.getMessage()));
+        }
+        try {
+            Class<?> message = Class.forName("com.tencent.mm.storage.f9", false, loader);
+            StringBuilder out = new StringBuilder("[3204-diagnostic] messageClass=")
+                    .append(message.getName()).append(" fields=");
+            for (Field field : message.getDeclaredFields()) {
+                if (field.getName().startsWith("field_")
+                        || "field_createTime".equals(field.getName())
+                        || "field_isSend".equals(field.getName())) {
+                    out.append(field.getName()).append(":")
+                            .append(field.getType().getName()).append(",");
+                }
+            }
+            info(out.toString());
+        } catch (Throwable error) {
+            info("[3204-diagnostic] message class inspection failed: "
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     static String supportedVersionsSummary() {
         StringBuilder builder = new StringBuilder();
         for (int i = 0; i < SUPPORTED_VERSIONS.length; i++) {
@@ -831,6 +876,9 @@ public final class WeChatAntiRecall extends XposedModule {
             VersionSpec spec = findVersionSpec(info.versionName, versionCode);
             if (spec == null) {
                 this.info("unsupported version; business hooks are not installed");
+                if ("8.0.80".equals(info.versionName) && versionCode == 3204L) {
+                    diagnose3204Compatibility(loader);
+                }
                 return;
             }
 
