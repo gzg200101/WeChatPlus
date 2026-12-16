@@ -182,6 +182,79 @@ public final class WeChatAntiRecall extends XposedModule {
         inspect3204ClassHierarchy(loader, "com.tencent.mm.storage.f9");
         inspect3204ClassHierarchy(loader, "com.tencent.mm.storage.g9");
         inspect3204ClassHierarchy(loader, "com.tencent.mm.ui.chatting.viewitems.un");
+        inspect3204CriticalMappings(loader, previous);
+
+    }
+
+
+
+    /** Read-only checks for the mappings that gate recall interception. */
+    private void inspect3204CriticalMappings(ClassLoader loader, VersionSpec spec) {
+        inspect3204Method(loader, spec.messageClass, "getMsgId");
+        inspect3204Method(loader, spec.messageClass, "getType");
+        inspect3204Method(loader, spec.messageClass, "getCreateTime");
+        inspect3204Method(loader, spec.messageClass, spec.messageIsNativeRevokeProcessed);
+        inspect3204Method(loader, spec.messageClass, spec.messageIsSend);
+        inspect3204Method(loader, spec.messageClass, spec.messageGetContent);
+        inspect3204Method(loader, spec.messageClass, spec.messageGetTalker);
+        inspect3204Method(loader, spec.messageStorageClass, spec.storageFindMessage,
+                String.class, long.class);
+        inspect3204RevokeCandidates(loader, spec.consumerClass, spec.envelopeClass);
+    }
+
+    private void inspect3204Method(
+            ClassLoader loader, String className, String methodName, Class<?>... parameterTypes) {
+        try {
+            Class<?> type = Class.forName(className, false, loader);
+            Method found = null;
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    found = current.getDeclaredMethod(methodName, parameterTypes);
+                    break;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            StringBuilder signature = new StringBuilder("[3204-critical] ")
+                    .append(className).append('#').append(methodName).append('(');
+            for (int i = 0; i < parameterTypes.length; i++) {
+                if (i > 0) signature.append(',');
+                signature.append(parameterTypes[i].getName());
+            }
+            signature.append(") => ");
+            if (found == null) {
+                signature.append("MISSING");
+            } else {
+                signature.append(found.getDeclaringClass().getName())
+                        .append(':').append(found.getReturnType().getName());
+            }
+            info(signature.toString());
+        } catch (Throwable error) {
+            info("[3204-critical] " + className + "#" + methodName + " => "
+                    + error.getClass().getSimpleName() + ":" + String.valueOf(error.getMessage()));
+        }
+    }
+
+    private void inspect3204RevokeCandidates(
+            ClassLoader loader, String className, String envelopeClassName) {
+        try {
+            Class<?> type = Class.forName(className, false, loader);
+            Class<?> envelope = Class.forName(envelopeClassName, false, loader);
+            int matches = 0;
+            for (Method candidate : type.getDeclaredMethods()) {
+                Class<?>[] p = candidate.getParameterTypes();
+                if (p.length == 6 && p[0] == String.class && p[1] == long.class
+                        && p[2] == envelope && p[3] == String.class
+                        && p[4] == String.class && p[5] == String.class
+                        && candidate.getReturnType() == void.class) {
+                    matches++;
+                    info("[3204-critical] revoke-candidate " + candidate.toGenericString());
+                }
+            }
+            info("[3204-critical] revoke-candidate-count " + className + "=" + matches);
+        } catch (Throwable error) {
+            info("[3204-critical] revoke-candidate-scan " + className + " => "
+                    + error.getClass().getSimpleName() + ":" + String.valueOf(error.getMessage()));
+        }
     }
 
     /**
