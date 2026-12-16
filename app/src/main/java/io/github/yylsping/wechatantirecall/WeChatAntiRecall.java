@@ -378,6 +378,62 @@ public final class WeChatAntiRecall extends XposedModule {
         return out.append("}").toString();
     }
 
+    /**
+     * Read-only 3204 probe: records the PopupWindow anchor view hierarchy shape.
+     * It does not cache message text, alter the popup, or install share actions.
+     */
+    private final AtomicBoolean chatMomentsShare3204ProbeInstalled = new AtomicBoolean(false);
+
+    private void installChatMomentsShare3204Probe() {
+        if (!chatMomentsShare3204ProbeInstalled.compareAndSet(false, true)) return;
+        int hooks = 0;
+        for (Method candidate : android.widget.PopupWindow.class.getDeclaredMethods()) {
+            String name = candidate.getName();
+            if (!"showAsDropDown".equals(name) && !"showAtLocation".equals(name)) continue;
+            try {
+                candidate.setAccessible(true);
+                hook(candidate)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.3204.anchor." + name + "." + candidate.getParameterCount())
+                        .intercept(chain -> {
+                            View anchor = null;
+                            if ("showAsDropDown".equals(name) && candidate.getParameterCount() > 0) {
+                                Object arg = chain.getArg(0);
+                                if (arg instanceof View) anchor = (View) arg;
+                            }
+                            if (anchor != null && Looper.myLooper() == Looper.getMainLooper()) {
+                                try {
+                                    StringBuilder out = new StringBuilder("[ChatMomentsShare-3204-probe] popup anchor=");
+                                    View current = anchor;
+                                    for (int depth = 0; current != null && depth < 7; depth++) {
+                                        if (depth > 0) out.append(" > ");
+                                        out.append(current.getClass().getName())
+                                                .append("@").append(current.getWidth())
+                                                .append("x").append(current.getHeight());
+                                        ViewParent parent = current.getParent();
+                                        current = parent instanceof View ? (View) parent : null;
+                                    }
+                                    info(out.toString());
+                                    info("[ChatMomentsShare-3204-probe] anchor-shape="
+                                            + describeClassShape(anchor.getClass()));
+                                } catch (Throwable probeError) {
+                                    info("[ChatMomentsShare-3204-probe] skipped="
+                                            + probeError.getClass().getSimpleName());
+                                }
+                            }
+                            return chain.proceed();
+                        });
+                hooks++;
+            } catch (Throwable hookError) {
+                info("[ChatMomentsShare-3204-probe] hook skipped "
+                        + name + "/" + candidate.getParameterCount() + " "
+                        + hookError.getClass().getSimpleName());
+            }
+        }
+        info("[ChatMomentsShare-3204-probe] read-only popup anchor hooks=" + hooks);
+        if (hooks == 0) chatMomentsShare3204ProbeInstalled.set(false);
+    }
+
     private void installChatMomentsShareHooks(long versionCode) {
         if (versionCode != 3202L) {
             info("[ChatMomentsShare] skipped: no exact menu mapping for versionCode=" + versionCode);
@@ -878,6 +934,7 @@ public final class WeChatAntiRecall extends XposedModule {
                 this.info("unsupported version; business hooks are not installed");
                 if ("8.0.80".equals(info.versionName) && versionCode == 3204L) {
                     diagnose3204Compatibility(loader);
+                    installChatMomentsShare3204Probe();
                 }
                 return;
             }
