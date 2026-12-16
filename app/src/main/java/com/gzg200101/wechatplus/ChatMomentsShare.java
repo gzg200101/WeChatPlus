@@ -179,6 +179,76 @@ public final class ChatMomentsShare {
     }
 
     /**
+     * Reports metadata for String fields on the video tag and its wn5.d child.
+     * Raw values are never emitted; this is a read-only diagnostic.
+     */
+    private static String describeSafeStringFieldStats(Object owner) {
+        if (owner == null) return "null";
+        StringBuilder out = new StringBuilder(owner.getClass().getName()).append("{");
+        int count = 0;
+        for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || field.getType() != String.class) continue;
+                if (count++ >= 40) { out.append("..."); return out.append("}").toString(); }
+                if (count > 1) out.append(",");
+                out.append(field.getName()).append("=");
+                try {
+                    field.setAccessible(true);
+                    String value = (String) field.get(owner);
+                    if (value == null) {
+                        out.append("null");
+                    } else {
+                        String lower = value.toLowerCase(java.util.Locale.ROOT);
+                        boolean slash = value.indexOf('/') >= 0
+                                || value.indexOf(String.fromCharCode(92)) >= 0;
+                        boolean extension = lower.endsWith(".mp4") || lower.endsWith(".mov")
+                                || lower.endsWith(".m4v") || lower.endsWith(".3gp")
+                                || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                                || lower.endsWith(".png") || lower.endsWith(".gif")
+                                || lower.endsWith(".webp");
+                        boolean url = lower.startsWith("http://") || lower.startsWith("https://")
+                                || lower.startsWith("file://");
+                        out.append("len=").append(value.length())
+                                .append(",pathSep=").append(slash)
+                                .append(",urlPrefix=").append(url)
+                                .append(",mediaExt=").append(extension);
+                    }
+                } catch (Throwable error) {
+                    out.append("unreadable:").append(error.getClass().getSimpleName());
+                }
+            }
+        }
+        return out.append("}").toString();
+    }
+
+    /** Inspects only the gp5.bc tag and its wn5.d child; no methods are invoked. */
+    private static String describeVideoTagStringStats(Object tag) {
+        if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return "";
+        StringBuilder out = new StringBuilder("[video-string-stats] tag=")
+                .append(describeSafeStringFieldStats(tag));
+        try {
+            java.lang.reflect.Field childField = null;
+            for (Class<?> type = tag.getClass(); type != null && type != Object.class;
+                 type = type.getSuperclass()) {
+                try { childField = type.getDeclaredField("a"); break; }
+                catch (NoSuchFieldException ignored) { }
+            }
+            if (childField != null && "wn5.d".equals(childField.getType().getName())) {
+                childField.setAccessible(true);
+                Object child = childField.get(tag);
+                out.append(" childA=").append(describeSafeStringFieldStats(child));
+            } else {
+                out.append(" childA=not-found");
+            }
+        } catch (Throwable error) {
+            out.append(" childA=unreadable:").append(error.getClass().getSimpleName());
+        }
+        return out.toString();
+    }
+
+    /**
      * Inspects only tag runtime types on the View instances held by the video
      * holder. No tag values, message contents, paths, or methods are accessed.
      */
@@ -205,7 +275,9 @@ public final class ChatMomentsShare {
                     Object tag = view.getTag();
                     out.append(view.getClass().getName()).append("{tag=")
                             .append(tag == null ? "null" : describeInstanceReferenceTypes(tag, null))
-                            .append("}");
+                            .append("}");                    if (tag != null && "gp5.bc".equals(tag.getClass().getName())) {
+                        diagnostic(describeVideoTagStringStats(tag));
+                    }
                 } catch (Throwable error) {
                     out.append("unreadable:").append(error.getClass().getSimpleName());
                 }
