@@ -223,6 +223,46 @@ public final class ChatMomentsShare {
         return out.append("}").toString();
     }
 
+    /**
+     * Reports field declarations and runtime value types without exposing values.
+     * Strings are represented by length only; collections by size only.
+     */
+    private static String describeSafeFieldRuntimeShape(Object owner) {
+        if (owner == null) return "null";
+        StringBuilder out = new StringBuilder(owner.getClass().getName()).append("{");
+        int count = 0;
+        for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                if (count++ >= 48) { out.append("..."); return out.append("}").toString(); }
+                if (count > 1) out.append(",");
+                out.append(field.getName()).append(":").append(field.getType().getName()).append("=");
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(owner);
+                    if (value == null) {
+                        out.append("null");
+                    } else if (value instanceof String) {
+                        out.append("String(len=").append(((String) value).length()).append(")");
+                    } else {
+                        out.append(value.getClass().getName());
+                        if (value instanceof java.util.Collection) {
+                            out.append("(size=").append(((java.util.Collection<?>) value).size()).append(")");
+                        } else if (value instanceof java.util.Map) {
+                            out.append("(size=").append(((java.util.Map<?, ?>) value).size()).append(")");
+                        } else if (value instanceof android.util.SparseArray) {
+                            out.append("(size=").append(((android.util.SparseArray<?>) value).size()).append(")");
+                        }
+                    }
+                } catch (Throwable error) {
+                    out.append("unreadable:").append(error.getClass().getSimpleName());
+                }
+            }
+        }
+        return out.append("}").toString();
+    }
+
     /** Inspects only the gp5.bc tag and its wn5.d child; no methods are invoked. */
     private static String describeVideoTagStringStats(Object tag) {
         if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return "";
@@ -239,6 +279,8 @@ public final class ChatMomentsShare {
                 childField.setAccessible(true);
                 Object child = childField.get(tag);
                 out.append(" childA=").append(describeSafeStringFieldStats(child));
+                out.append(" childA-shape=").append(describeSafeFieldRuntimeShape(child));
+                out.append(" tag-shape=").append(describeSafeFieldRuntimeShape(tag));
             } else {
                 out.append(" childA=not-found");
             }
