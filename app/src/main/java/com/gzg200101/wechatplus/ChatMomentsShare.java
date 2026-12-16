@@ -513,6 +513,31 @@ public final class ChatMomentsShare {
     /** Remember only the selected message TextView; do not read its contents here. */
     public static void onLongPress(View target) {
         captureFromView(target, "long-press");
+        if (target == null) return;
+        try {
+            // Resolve from the actual long-press receiver, not Activity-level
+            // coordinate hit-testing. WeChat 8.0.80 may wrap chat content in
+            // a multitask container whose transformed bounds obscure the row.
+            Object message = ChatTimestamp.messageForView(target);
+            if (message == null) {
+                diagnostic("long-press message resolve miss view="
+                        + target.getClass().getName()
+                        + " path=" + describeViewPath(target, 10));
+                return;
+            }
+            Object type = readNativeField(message, "field_type");
+            Object imagePath = readNativeField(message, "field_imgPath");
+            diagnostic("long-press message resolved view=" + target.getClass().getName()
+                    + " messageClass=" + message.getClass().getName()
+                    + " type=" + (type instanceof Number ? type : "unknown")
+                    + " imgPathPresent=" + (imagePath instanceof String
+                            && !((String) imagePath).isEmpty())
+                    + " imgPathLength=" + (imagePath instanceof String
+                            ? ((String) imagePath).length() : -1));
+        } catch (Throwable error) {
+            diagnostic("long-press message resolve skipped kind="
+                    + error.getClass().getSimpleName());
+        }
     }
 
     /**
