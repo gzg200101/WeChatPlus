@@ -527,6 +527,55 @@ public final class ChatMomentsShare {
         return out.append("}").toString();
     }
 
+    /**
+     * Read-only signature probe for WeChat's media managers. It never invokes
+     * host methods or reads instance values; this is used to map the exact
+     * 8.0.80 runtime before attempting any media access.
+     */
+    private static void probeMediaManagerSignatures(ClassLoader loader) {
+        if (loader == null) return;
+        String[] names = new String[]{
+                "com.tencent.mm.modelimage.r",
+                "com.tencent.mm.modelvideo.ab",
+                "com.tencent.mm.modelvideo.z"
+        };
+        for (String name : names) {
+            try {
+                Class<?> type = Class.forName(name, false, loader);
+                StringBuilder out = new StringBuilder("[media-api-probe] ")
+                        .append(name).append(" fields=");
+                java.lang.reflect.Field[] fields = type.getDeclaredFields();
+                int fieldLimit = Math.min(fields.length, 24);
+                for (int i = 0; i < fieldLimit; i++) {
+                    if (i > 0) out.append(",");
+                    out.append(fields[i].getName()).append(":")
+                            .append(fields[i].getType().getName());
+                }
+                if (fields.length > fieldLimit) out.append(",...");
+                out.append(" methods=");
+                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+                int methodLimit = Math.min(methods.length, 48);
+                for (int i = 0; i < methodLimit; i++) {
+                    if (i > 0) out.append(";");
+                    java.lang.reflect.Method method = methods[i];
+                    out.append(java.lang.reflect.Modifier.isStatic(method.getModifiers()) ? "static " : "")
+                            .append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int j = 0; j < params.length; j++) {
+                        if (j > 0) out.append(",");
+                        out.append(params[j].getName());
+                    }
+                    out.append("):").append(method.getReturnType().getName());
+                }
+                if (methods.length > methodLimit) out.append(";...");
+                diagnostic(out.toString());
+            } catch (Throwable error) {
+                diagnostic("[media-api-probe] " + name + " unavailable="
+                        + error.getClass().getSimpleName());
+            }
+        }
+    }
+
     private static Object readNativeField(Object object, String name) {
         if (object == null) return null;
         for (Class<?> type = object.getClass(); type != null && type != Object.class;
@@ -1005,6 +1054,7 @@ public final class ChatMomentsShare {
             if (selectedMessageType != 1 && selectedMessageType != 0) {
                 diagnostic("native message field shape "
                         + describeNativeMessageFieldShape(message));
+                probeMediaManagerSignatures(message.getClass().getClassLoader());
                 // Media is deliberately not passed to the text-only composer.
                 // The next media adapter must resolve a real readable file first.
                 toast(root, "已识别媒体消息，媒体文件解析尚未完成");
