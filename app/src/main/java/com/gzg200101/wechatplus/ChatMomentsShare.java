@@ -497,6 +497,8 @@ public final class ChatMomentsShare {
                         diagnostic("[video-runtime-meta] adapter-collections="
                                 + describeSelectedFieldsMetadata(adapter,
                                         new String[]{"n","o"}));
+                        diagnostic("[video-weakref-targets] "
+                                + describeWeakReferenceTargets(readNativeField(adapter, "o")));
                     }
                 } catch (Throwable error) {
                     out.append("unreadable:").append(error.getClass().getSimpleName());
@@ -576,6 +578,29 @@ public final class ChatMomentsShare {
             }
         }
         return out.append("}").toString();
+    }
+
+    /**
+     * Inspects only the runtime classes/liveness of weak-reference targets.
+     * Does not emit map keys, referent values, paths, URLs, or message content.
+     */
+    private static String describeWeakReferenceTargets(Object value) {
+        if (!(value instanceof java.util.Map)) return "map-unavailable";
+        java.util.Map<?, ?> map = (java.util.Map<?, ?>) value;
+        StringBuilder out = new StringBuilder("size=").append(map.size()).append("[");
+        int count = 0;
+        for (Object entryValue : map.values()) {
+            if (count >= 8) { out.append("..."); break; }
+            if (count > 0) out.append(",");
+            if (entryValue instanceof java.lang.ref.WeakReference) {
+                Object target = ((java.lang.ref.WeakReference<?>) entryValue).get();
+                out.append(target == null ? "cleared" : target.getClass().getName());
+            } else {
+                out.append(entryValue == null ? "null" : entryValue.getClass().getName());
+            }
+            count++;
+        }
+        return out.append("]").toString();
     }
 
     private static View findAncestorByClass(View target, String className) {
