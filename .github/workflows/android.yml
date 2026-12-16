@@ -9,6 +9,7 @@ on:
       - "feature/share-to-moments"
       - "feature/moments-timestamp-fix"
       - "fix/moments-share-capture-diagnostics"
+      - "fix/moments-media-field-diagnostics"
   workflow_dispatch:
 
 jobs:
