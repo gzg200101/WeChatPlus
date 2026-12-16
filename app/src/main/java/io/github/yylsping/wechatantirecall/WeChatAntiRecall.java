@@ -580,8 +580,8 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     private void installChatMomentsShareHooks(long versionCode) {
-        if (versionCode != 3202L) {
-            info("[ChatMomentsShare] skipped: no exact menu mapping for versionCode=" + versionCode);
+        if (versionCode != 3202L && versionCode != 3204L) {
+            info("[ChatMomentsShare] skipped: unsupported versionCode=" + versionCode);
             return;
         }
         if (!chatMomentsShareHooksInstalled.compareAndSet(false, true)) return;
@@ -1083,8 +1083,9 @@ public final class WeChatAntiRecall extends XposedModule {
                 if (versionCode == 3204L) {
                     this.info("[3204-diagnostic] migration path entered; reportedVersionName="
                             + info.versionName + " reportedVersionCode=" + versionCode);
-                    diagnose3204Compatibility(loader);
-                    installChatMomentsShare3204Probe();
+                    // Reuse the existing chat-text share implementation on 3204.
+                    // The observed 3204 popup keeps the same native 收藏 anchor/menu layout.
+                    installChatMomentsShareHooks(versionCode);
                 } else if ("8.0.80".equals(info.versionName)) {
                     this.info("[3204-diagnostic] versionName matched 8.0.80 but versionCode="
                             + versionCode + "; expected 3204, migration probe skipped");
