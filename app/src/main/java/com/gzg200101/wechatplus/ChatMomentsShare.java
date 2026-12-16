@@ -503,7 +503,8 @@ public final class ChatMomentsShare {
                         diagnostic("[video-sparse-n] "
                                 + describeSparseArrayMetadata(sparseN));
                         diagnostic("[video-sparse-correl] "
-                                + describeSparseArrayCorrelations(sparseN, messageRecord));
+                                + describeSparseArrayCorrelations(sparseN, messageRecord,
+                                        readNativeField(adapter, "o")));
                         diagnostic("[video-weakref-targets] "
                                 + describeWeakReferenceTargets(readNativeField(adapter, "o")));
                     }
@@ -624,22 +625,55 @@ public final class ChatMomentsShare {
      * Compares SparseArray strings against selected message-record identifiers.
      * Only match booleans are emitted; no identifier values are logged.
      */
-    private static String describeSparseArrayCorrelations(Object sparseValue, Object record) {
+    private static String describeSparseArrayCorrelations(Object sparseValue, Object record,
+            Object mapValue) {
         if (!(sparseValue instanceof android.util.SparseArray)) return "sparse-unavailable";
         if (record == null) return "record-null";
         android.util.SparseArray<?> sparse = (android.util.SparseArray<?>) sparseValue;
+        java.util.Map<?, ?> map = mapValue instanceof java.util.Map
+                ? (java.util.Map<?, ?>) mapValue : null;
         String[] fields = {"field_imgPath", "field_content", "field_reserved"};
         StringBuilder out = new StringBuilder("size=").append(sparse.size());
+        Object imagePath = readNativeField(record, "field_imgPath");
+        int imagePathIndex = -1;
+        int imagePathKey = Integer.MIN_VALUE;
+        int mapKeySparseMatches = 0;
+        for (int i = 0; i < sparse.size(); i++) {
+            Object item = sparse.valueAt(i);
+            if (imagePath instanceof String && imagePath.equals(item)) {
+                imagePathIndex = i;
+                imagePathKey = sparse.keyAt(i);
+            }
+            if (map != null && item != null && map.containsKey(item)) {
+                mapKeySparseMatches++;
+            }
+        }
         for (String name : fields) {
             Object candidate = readNativeField(record, name);
             int matches = 0;
             if (candidate instanceof String) {
                 for (int i = 0; i < sparse.size(); i++) {
-                    Object item = sparse.valueAt(i);
-                    if (candidate.equals(item)) matches++;
+                    if (candidate.equals(sparse.valueAt(i))) matches++;
                 }
             }
             out.append(" ").append(name).append("Matches=").append(matches);
+        }
+        out.append(" imgPathSparseIndex=").append(imagePathIndex < 0 ? "none" : imagePathIndex)
+                .append(" imgPathSparseKey=")
+                .append(imagePathIndex < 0 ? "none" : imagePathKey)
+                .append(" sparseValuesFoundInMap=").append(mapKeySparseMatches)
+                .append(" mapAvailable=").append(map != null);
+        if (map != null && imagePath instanceof String) {
+            out.append(" imgPathIsMapKey=").append(map.containsKey(imagePath));
+            Object mapped = map.get(imagePath);
+            if (mapped instanceof java.lang.ref.WeakReference) {
+                Object target = ((java.lang.ref.WeakReference<?>) mapped).get();
+                out.append(" imgPathMapTarget=")
+                        .append(target == null ? "cleared" : target.getClass().getName());
+            } else {
+                out.append(" imgPathMapTarget=")
+                        .append(mapped == null ? "null" : mapped.getClass().getName());
+            }
         }
         return out.toString();
     }
