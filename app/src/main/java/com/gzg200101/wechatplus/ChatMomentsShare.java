@@ -151,6 +151,13 @@ public final class ChatMomentsShare {
                                 + describeInstanceFieldRuntimeTypes(videoStatus, 48));
                         diagnostic("[video-status-methods] "
                                 + describeDeclaredMethodSignatures(videoStatus, 48));
+                        // Follow only the already-observed z61.k0.g reference.
+                        // Do not invoke methods or emit raw field values.
+                        Object videoStatusDetail = readNativeField(videoStatus, "g");
+                        diagnostic("[video-status-detail-fields] "
+                                + describeInstanceFieldRuntimeTypes(videoStatusDetail, 48));
+                        diagnostic("[video-status-detail-methods] "
+                                + describeDeclaredMethodSignatures(videoStatusDetail, 48));
                         diagnostic("[video-media-pipeline-fields] "
                                 + describeInstanceFieldRuntimeTypes(mediaPipeline, 48));
                         diagnostic("[video-media-pipeline-methods] "
