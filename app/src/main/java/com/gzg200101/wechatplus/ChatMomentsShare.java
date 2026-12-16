@@ -325,6 +325,69 @@ public final class ChatMomentsShare {
         return fieldName + "=not-found";
     }
 
+    /**
+     * Parses only XML element names from one selected message-record String.
+     * Never logs text nodes, attribute values, URLs, or the original XML.
+     */
+    private static String describeXmlTagStructure(Object owner, String fieldName) {
+        if (owner == null) return fieldName + "=owner-null";
+        try {
+            java.lang.reflect.Field selected = null;
+            for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+                 type = type.getSuperclass()) {
+                try { selected = type.getDeclaredField(fieldName); break; }
+                catch (NoSuchFieldException ignored) { }
+            }
+            if (selected == null || selected.getType() != String.class) {
+                return fieldName + "=not-found-or-not-string";
+            }
+            selected.setAccessible(true);
+            String xml = (String) selected.get(owner);
+            if (xml == null) return fieldName + "=null";
+            if (xml.length() > 4096 || xml.indexOf('<') < 0 || xml.indexOf('>') < 0) {
+                return fieldName + "=not-bounded-xml";
+            }
+            java.util.regex.Matcher matcher = java.util.regex.Pattern
+                    .compile("<\\s*([A-Za-z_][A-Za-z0-9_.:-]*)\\b[^>]*>")
+                    .matcher(xml);
+            java.util.TreeMap<String, Integer> counts = new java.util.TreeMap<>();
+            String root = null;
+            int total = 0;
+            while (matcher.find() && total < 64) {
+                int prefixStart = matcher.start() + 1;
+                int nameStart = matcher.start(1);
+                boolean closing = false;
+                for (int i = prefixStart; i < nameStart; i++) {
+                    if (xml.charAt(i) == '/') { closing = true; break; }
+                }
+                if (closing) continue;
+                String name = matcher.group(1);
+                if (root == null) root = name;
+                Integer old = counts.get(name);
+                if (old == null && counts.size() >= 16) continue;
+                counts.put(name, old == null ? 1 : old + 1);
+                total++;
+            }
+            StringBuilder out = new StringBuilder(fieldName).append("{root=")
+                    .append(root == null ? "none" : root)
+                    .append(",openTags=").append(total).append(",names=");
+            boolean first = true;
+            for (java.util.Map.Entry<String, Integer> entry : counts.entrySet()) {
+                if (!first) out.append(",");
+                first = false;
+                out.append(entry.getKey()).append(":").append(entry.getValue());
+            }
+            String names = counts.keySet().toString().toLowerCase(java.util.Locale.ROOT);
+            out.append(",hasMediaName=").append(names.contains("media")
+                    || names.contains("video") || names.contains("cdn")
+                    || names.contains("url") || names.contains("path"))
+                    .append("}");
+            return out.toString();
+        } catch (Throwable error) {
+            return fieldName + "=unreadable:" + error.getClass().getSimpleName();
+        }
+    }
+
     /** Inspects only the gp5.bc tag and its wn5.d child; no methods are invoked. */
     private static String describeVideoTagStringStats(Object tag) {
         if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return "";
@@ -371,7 +434,9 @@ public final class ChatMomentsShare {
                             .append("|")
                             .append(describeSelectedStringStructure(messageRecord, "field_content"))
                             .append("|")
-                            .append(describeSelectedStringStructure(messageRecord, "field_reserved"));
+                            .append(describeSelectedStringStructure(messageRecord, "field_reserved"))
+                            .append("|record-xml-shape=")
+                            .append(describeXmlTagStructure(messageRecord, "G"));
                 } catch (Throwable dataError) {
                     out.append(" childA-d=unreadable:")
                             .append(dataError.getClass().getSimpleName());
