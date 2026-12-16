@@ -125,9 +125,12 @@ public final class ChatMomentsShare {
                             "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingVideoMvvmView");
                     if (videoView != null) {
                         Object holder = readNativeField(videoView, "g");
+                        Object videoState = readNativeField(videoView, "h");
                         diagnostic("[video-instance] viewHolderField="
                                 + describeInstanceReferenceTypes(videoView, new String[]{"g","h"})
-                                + " holder=" + describeInstanceReferenceTypes(holder, null));
+                                + " holder=" + describeInstanceReferenceTypes(holder, null)
+                                + " videoState=" + describeInstanceReferenceTypes(videoState, null));
+                        diagnostic("[video-holder-tags] " + describeHolderViewTags(holder));
                     }
                 }
             } catch (Throwable error) {
@@ -173,6 +176,42 @@ public final class ChatMomentsShare {
             }
         }
         return out.append("}").toString();
+    }
+
+    /**
+     * Inspects only tag runtime types on the View instances held by the video
+     * holder. No tag values, message contents, paths, or methods are accessed.
+     */
+    private static String describeHolderViewTags(Object holder) {
+        if (holder == null) return "holder=null";
+        StringBuilder out = new StringBuilder(holder.getClass().getName()).append("[");
+        int count = 0;
+        for (Class<?> type = holder.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || !View.class.isAssignableFrom(field.getType())) continue;
+                if (count++ >= 24) { out.append("..."); return out.append("]").toString(); }
+                if (count > 1) out.append(",");
+                out.append(field.getName()).append("=");
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(holder);
+                    if (!(value instanceof View)) {
+                        out.append(value == null ? "null" : value.getClass().getName());
+                        continue;
+                    }
+                    View view = (View) value;
+                    Object tag = view.getTag();
+                    out.append(view.getClass().getName()).append("{tag=")
+                            .append(tag == null ? "null" : describeInstanceReferenceTypes(tag, null))
+                            .append("}");
+                } catch (Throwable error) {
+                    out.append("unreadable:").append(error.getClass().getSimpleName());
+                }
+            }
+        }
+        return out.append("]").toString();
     }
 
     private static View findAncestorByClass(View target, String className) {
