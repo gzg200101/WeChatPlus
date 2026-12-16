@@ -20,7 +20,6 @@ import android.widget.PopupWindow;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.lang.ref.WeakReference;
 
 /**
  * First functional share action: the user explicitly long-presses a chat text
@@ -41,7 +40,10 @@ public final class ChatMomentsShare {
     // Keep only a weak reference to the exact native message resolved from the
     // actual long-press receiver. This lets the popup action identify media
     // messages without retaining a detached chat row or extending message life.
-    private static volatile WeakReference<Object> selectedMessage = new WeakReference<>(null);
+    // The popup may outlive the row and the message wrapper may otherwise be
+    // collected before the user taps the injected action. Retain it only for
+    // the bounded 30-second selection window; clear on miss/expiry/new press.
+    private static volatile Object selectedMessage;
     private static volatile int selectedMessageType = Integer.MIN_VALUE;
     private static volatile long selectedMessageAt;
 
@@ -526,7 +528,7 @@ public final class ChatMomentsShare {
             // a multitask container whose transformed bounds obscure the row.
             Object message = ChatTimestamp.messageForView(target);
             if (message == null) {
-                selectedMessage = new WeakReference<>(null);
+                selectedMessage = null;
                 selectedMessageType = Integer.MIN_VALUE;
                 selectedMessageAt = 0L;
                 diagnostic("long-press message resolve miss view="
@@ -536,7 +538,7 @@ public final class ChatMomentsShare {
             }
             Object type = readNativeField(message, "field_type");
             Object imagePath = readNativeField(message, "field_imgPath");
-            selectedMessage = new WeakReference<>(message);
+            selectedMessage = message;
             selectedMessageType = type instanceof Number
                     ? ((Number) type).intValue() : Integer.MIN_VALUE;
             selectedMessageAt = SystemClock.uptimeMillis();
@@ -815,10 +817,16 @@ public final class ChatMomentsShare {
 
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
-        Object message = selectedMessage.get();
+        Object message = selectedMessage;
         long messageAgeMs = selectedMessageAt == 0L ? -1L
                 : SystemClock.uptimeMillis() - selectedMessageAt;
-        if (message != null && messageAgeMs >= 0L && messageAgeMs <= 30000L) {
+        if (messageAgeMs < 0L || messageAgeMs > 30000L) {
+            selectedMessage = null;
+            selectedMessageType = Integer.MIN_VALUE;
+            selectedMessageAt = 0L;
+            message = null;
+        }
+        if (message != null) {
             diagnostic("share click has native message cache type=" + selectedMessageType
                     + " ageMs=" + messageAgeMs + " messageClass="
                     + message.getClass().getName());
