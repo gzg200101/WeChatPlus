@@ -285,6 +285,46 @@ public final class ChatMomentsShare {
         return "not-found";
     }
 
+    /** Reports structural hints for one selected String field without exposing its contents. */
+    private static String describeSelectedStringStructure(Object owner, String fieldName) {
+        if (owner == null) return fieldName + "=owner-null";
+        for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField(fieldName);
+                if (field.getType() != String.class) return fieldName + "=not-string";
+                field.setAccessible(true);
+                String value = (String) field.get(owner);
+                if (value == null) return fieldName + "=null";
+                String lower = value.toLowerCase(java.util.Locale.ROOT);
+                int slashCount = 0;
+                int backslashCount = 0;
+                for (int i = 0; i < value.length(); i++) {
+                    char c = value.charAt(i);
+                    if (c == '/') slashCount++;
+                    else if (c == 92) backslashCount++;
+                }
+                return fieldName + "{len=" + value.length()
+                        + ",slashes=" + slashCount
+                        + ",backslashes=" + backslashCount
+                        + ",absolutePath=" + value.startsWith("/")
+                        + ",fileUrl=" + lower.startsWith("file://")
+                        + ",httpUrl=" + (lower.startsWith("http://")
+                                || lower.startsWith("https://"))
+                        + ",xmlLike=" + (value.indexOf('<') >= 0 && value.indexOf('>') >= 0)
+                        + ",hasVideoWord=" + lower.contains("video")
+                        + ",hasMp4=" + lower.contains(".mp4")
+                        + ",has3gp=" + lower.contains(".3gp")
+                        + ",hasMediaStore=" + lower.contains("mediastore")
+                        + "}";
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable error) {
+                return fieldName + "=unreadable:" + error.getClass().getSimpleName();
+            }
+        }
+        return fieldName + "=not-found";
+    }
+
     /** Inspects only the gp5.bc tag and its wn5.d child; no methods are invoked. */
     private static String describeVideoTagStringStats(Object tag) {
         if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return "";
@@ -318,6 +358,20 @@ public final class ChatMomentsShare {
                             .append(describeSelectedReferenceMetadata(dataObject, "a"));
                     out.append(" childA-d-b=")
                             .append(describeSelectedReferenceMetadata(dataObject, "b"));
+                    Object messageRecord = null;
+                    try {
+                        java.lang.reflect.Field recordField = dataObject.getClass().getDeclaredField("b");
+                        recordField.setAccessible(true);
+                        messageRecord = recordField.get(dataObject);
+                    } catch (Throwable ignoredRecord) { }
+                    out.append(" record-string-structure=")
+                            .append(describeSelectedStringStructure(messageRecord, "G"))
+                            .append("|")
+                            .append(describeSelectedStringStructure(messageRecord, "field_imgPath"))
+                            .append("|")
+                            .append(describeSelectedStringStructure(messageRecord, "field_content"))
+                            .append("|")
+                            .append(describeSelectedStringStructure(messageRecord, "field_reserved"));
                 } catch (Throwable dataError) {
                     out.append(" childA-d=unreadable:")
                             .append(dataError.getClass().getSimpleName());
