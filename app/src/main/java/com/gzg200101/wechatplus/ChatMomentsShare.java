@@ -394,18 +394,20 @@ public final class ChatMomentsShare {
      */
     private static String describeChatItemTree(View touched) {
         if (touched == null) return "none";
-        // The hit-test can land on a transformed/oversized FrameLayout in
-        // LauncherUI. Do not assume WeChat's obfuscated row class package.
-        // Walk to this Activity's decor root and describe a bounded view tree.
-        View root = touched;
-        for (int level = 0; level < 24; level++) {
-            ViewParent parent = root.getParent();
-            if (!(parent instanceof View)) break;
-            root = (View) parent;
+        // Describe the actual hit subtree first. Dumping from the decor root
+        // walks unrelated LauncherUI/taskbar children before reaching chat rows.
+        StringBuilder out = new StringBuilder("hitSubtree=");
+        appendMediaTree(touched, out, new int[]{0});
+        out.append(";ancestors=");
+        View current = touched;
+        for (int level = 0; current != null && level < 12; level++) {
+            if (level > 0) out.append(">");
+            out.append(current.getClass().getName())
+                    .append("@").append(current.getWidth()).append("x")
+                    .append(current.getHeight());
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
         }
-        StringBuilder out = new StringBuilder("root=");
-        out.append(root.getClass().getName());
-        appendMediaTree(root, out, new int[]{0});
         return out.toString();
     }
 
