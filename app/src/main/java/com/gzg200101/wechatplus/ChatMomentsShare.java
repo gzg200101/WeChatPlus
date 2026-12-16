@@ -389,6 +389,97 @@ public final class ChatMomentsShare {
     }
 
     /** Inspects only the gp5.bc tag and its wn5.d child; no methods are invoked. */
+    /**
+     * Reports bounded instance-field runtime types across the owner hierarchy.
+     * String contents, object values, paths, URLs and message text are never emitted.
+     */
+    private static String describeInstanceFieldRuntimeTypes(Object owner, int maxFields) {
+        if (owner == null) return "owner=null";
+        StringBuilder out = new StringBuilder(owner.getClass().getName()).append("{");
+        int count = 0;
+        for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                if (count >= maxFields) {
+                    out.append("...");
+                    return out.append("}").toString();
+                }
+                if (count++ > 0) out.append(",");
+                out.append(field.getName()).append(":").append(field.getType().getName()).append("=");
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(owner);
+                    if (value == null) {
+                        out.append("null");
+                    } else if (value instanceof String) {
+                        out.append("String(len=").append(((String) value).length()).append(")");
+                    } else {
+                        out.append(value.getClass().getName());
+                        if (value instanceof java.util.Map) {
+                            out.append("(size=").append(((java.util.Map<?, ?>) value).size()).append(")");
+                        } else if (value instanceof java.util.Collection) {
+                            out.append("(size=").append(((java.util.Collection<?>) value).size()).append(")");
+                        } else if (value instanceof android.util.SparseArray) {
+                            out.append("(size=").append(((android.util.SparseArray<?>) value).size()).append(")");
+                        }
+                    }
+                } catch (Throwable error) {
+                    out.append("unreadable:").append(error.getClass().getSimpleName());
+                }
+            }
+        }
+        return out.append("}").toString();
+    }
+
+    /**
+     * Reports only the runtime drawable type and dimensions for ImageViews held
+     * by the video row holder; no bitmap pixels, URI, path, or message data.
+     */
+    private static String describeHolderMediaViewStates(Object holder) {
+        if (holder == null) return "holder=null";
+        StringBuilder out = new StringBuilder(holder.getClass().getName()).append("[");
+        int count = 0;
+        for (Class<?> type = holder.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || !ImageView.class.isAssignableFrom(field.getType())) continue;
+                if (count >= 12) {
+                    out.append("...");
+                    return out.append("]").toString();
+                }
+                if (count++ > 0) out.append(",");
+                out.append(field.getName()).append("=");
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(holder);
+                    if (!(value instanceof ImageView)) {
+                        out.append(value == null ? "null" : value.getClass().getName());
+                        continue;
+                    }
+                    ImageView image = (ImageView) value;
+                    Drawable drawable = image.getDrawable();
+                    out.append(image.getClass().getName())
+                            .append("{visibility=").append(image.getVisibility())
+                            .append(",size=").append(image.getWidth()).append("x").append(image.getHeight())
+                            .append(",drawable=");
+                    if (drawable == null) {
+                        out.append("null");
+                    } else {
+                        out.append(drawable.getClass().getName())
+                                .append(",intrinsic=").append(drawable.getIntrinsicWidth())
+                                .append("x").append(drawable.getIntrinsicHeight());
+                    }
+                    out.append("}");
+                } catch (Throwable error) {
+                    out.append("unreadable:").append(error.getClass().getSimpleName());
+                }
+            }
+        }
+        return out.append("]").toString();
+    }
+
     private static String describeVideoTagStringStats(Object tag) {
         if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return "";
         StringBuilder out = new StringBuilder("[video-string-stats] tag=")
@@ -490,8 +581,18 @@ public final class ChatMomentsShare {
                             .append(tag == null ? "null" : describeInstanceReferenceTypes(tag, null))
                             .append("}");                    if (tag != null && "gp5.bc".equals(tag.getClass().getName())) {
                         diagnostic(describeVideoTagStringStats(tag));
-                        // Read only the model/adapter references attached to this video row.
+                        // Read only bounded runtime type metadata. Never emit raw strings,
+                        // paths, URLs, message content, or invoke obfuscated WeChat methods.
                         Object model = readNativeField(tag, "a");
+                        Object modelData = readNativeField(model, "d");
+                        diagnostic("[video-tag-runtime-fields] "
+                                + describeInstanceFieldRuntimeTypes(tag, 48));
+                        diagnostic("[video-model-runtime-fields] "
+                                + describeInstanceFieldRuntimeTypes(model, 48));
+                        diagnostic("[video-model-data-runtime-fields] "
+                                + describeInstanceFieldRuntimeTypes(modelData, 32));
+                        diagnostic("[video-holder-media-views] "
+                                + describeHolderMediaViewStates(holder));
                         Object modelExtras = readNativeField(model, "h");
                         Object adapter = readNativeField(tag, "d");
                         diagnostic("[video-runtime-meta] model-h="
