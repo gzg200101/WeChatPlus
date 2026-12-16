@@ -218,7 +218,9 @@ public final class ChatTimestamp {
         int depth = 0;
         for (View current = target; current != null && depth++ < 14;
              current = current.getParent() instanceof View ? (View) current.getParent() : null) {
-            Object message = messageFromTag(current.getTag());
+            Object tag = current.getTag();
+            Object message = messageFromTag(tag);
+            if (message == null) message = messageFromVideoTag(tag);
             if (message != null) return message;
             if (current instanceof ViewGroup) {
                 message = resolveMessage(current, current, -1, -1);
@@ -275,17 +277,47 @@ public final class ChatTimestamp {
         boolean conflict;
     }
 
+    /**
+     * WeChat 8.0.80 video MVVM rows use gp5.bc tags. Its inherited c()
+     * accessor returns the bound native f9 message. Invoke only this verified
+     * zero-argument accessor, then apply the same strict message validation.
+     */
+    private static Object messageFromVideoTag(Object tag) {
+        if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return null;
+        try {
+            java.lang.reflect.Method accessor = null;
+            for (Class<?> type = tag.getClass(); type != null && type != Object.class;
+                 type = type.getSuperclass()) {
+                try {
+                    accessor = type.getDeclaredMethod("c");
+                    break;
+                } catch (NoSuchMethodException ignored) { }
+            }
+            if (accessor == null || accessor.getParameterTypes().length != 0
+                    || !MESSAGE_CLASS.equals(accessor.getReturnType().getName())) return null;
+            accessor.setAccessible(true);
+            Object message = accessor.invoke(tag);
+            return isValidNativeMessage(message) ? message : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isValidNativeMessage(Object message) {
+        if (message == null || !MESSAGE_CLASS.equals(message.getClass().getName())) return false;
+        Object time = field(message, "field_createTime");
+        Object direction = field(message, "field_isSend");
+        if (!(time instanceof Long) || !(direction instanceof Integer)) return false;
+        int sent = (Integer) direction;
+        long millis = (Long) time;
+        return (sent == 0 || sent == 1)
+                && millis >= 946684800000L && millis <= 4102444800000L;
+    }
+
     private static Object messageFromTag(Object tag) {
         if (tag == null || !tag.getClass().getName().startsWith(WRAPPER_PREFIX)) return null;
         Object message = field(field(field(tag, "a"), "d"), "b");
-        if (message == null || !MESSAGE_CLASS.equals(message.getClass().getName())) return null;
-        Object time = field(message, "field_createTime");
-        Object direction = field(message, "field_isSend");
-        if (!(time instanceof Long) || !(direction instanceof Integer)) return null;
-        int sent = (Integer) direction;
-        long millis = (Long) time;
-        return (sent == 0 || sent == 1) && millis >= 946684800000L && millis <= 4102444800000L
-                ? message : null;
+        return isValidNativeMessage(message) ? message : null;
     }
 
     private static Object field(Object object, String name) {
