@@ -487,6 +487,16 @@ public final class ChatMomentsShare {
                             .append(tag == null ? "null" : describeInstanceReferenceTypes(tag, null))
                             .append("}");                    if (tag != null && "gp5.bc".equals(tag.getClass().getName())) {
                         diagnostic(describeVideoTagStringStats(tag));
+                        // Read only the model/adapter references attached to this video row.
+                        Object model = readNativeField(tag, "a");
+                        Object modelExtras = readNativeField(model, "h");
+                        Object adapter = readNativeField(tag, "d");
+                        diagnostic("[video-runtime-meta] model-h="
+                                + describeSelectedFieldsMetadata(modelExtras,
+                                        new String[]{"a","b","c","d","e","f"}));
+                        diagnostic("[video-runtime-meta] adapter-collections="
+                                + describeSelectedFieldsMetadata(adapter,
+                                        new String[]{"n","o"}));
                     }
                 } catch (Throwable error) {
                     out.append("unreadable:").append(error.getClass().getSimpleName());
@@ -494,6 +504,78 @@ public final class ChatMomentsShare {
             }
         }
         return out.append("]").toString();
+    }
+
+    /**
+     * Reports runtime type and bounded collection-shape metadata for selected fields.
+     * Never emits field values, collection contents, paths, URLs, or message text.
+     */
+    private static String describeSelectedFieldsMetadata(Object owner, String[] names) {
+        if (owner == null) return "owner=null";
+        StringBuilder out = new StringBuilder(owner.getClass().getName()).append("{");
+        int emitted = 0;
+        for (String name : names) {
+            java.lang.reflect.Field selected = null;
+            for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+                 type = type.getSuperclass()) {
+                try { selected = type.getDeclaredField(name); break; }
+                catch (NoSuchFieldException ignored) { }
+            }
+            if (emitted++ > 0) out.append(",");
+            out.append(name).append("=");
+            if (selected == null) {
+                out.append("missing");
+                continue;
+            }
+            out.append(selected.getType().getName()).append(":");
+            try {
+                selected.setAccessible(true);
+                Object value = selected.get(owner);
+                if (value == null) {
+                    out.append("null");
+                } else if (value instanceof String) {
+                    out.append("String(len=").append(((String) value).length()).append(")");
+                } else {
+                    out.append(value.getClass().getName());
+                    if (value instanceof java.util.Collection) {
+                        java.util.Collection<?> collection = (java.util.Collection<?>) value;
+                        out.append("(size=").append(collection.size()).append(",types=");
+                        int sampled = 0;
+                        for (Object item : collection) {
+                            if (sampled >= 4) break;
+                            if (sampled++ > 0) out.append("|");
+                            out.append(item == null ? "null" : item.getClass().getName());
+                        }
+                        out.append(")");
+                    } else if (value instanceof java.util.Map) {
+                        java.util.Map<?, ?> map = (java.util.Map<?, ?>) value;
+                        out.append("(size=").append(map.size()).append(",entryTypes=");
+                        int sampled = 0;
+                        for (java.util.Map.Entry<?, ?> entry : map.entrySet()) {
+                            if (sampled >= 4) break;
+                            if (sampled++ > 0) out.append("|");
+                            out.append(entry.getKey() == null ? "null" : entry.getKey().getClass().getName())
+                                    .append("->")
+                                    .append(entry.getValue() == null ? "null" : entry.getValue().getClass().getName());
+                        }
+                        out.append(")");
+                    } else if (value instanceof android.util.SparseArray) {
+                        android.util.SparseArray<?> sparse = (android.util.SparseArray<?>) value;
+                        out.append("(size=").append(sparse.size()).append(",types=");
+                        int limit = Math.min(4, sparse.size());
+                        for (int i = 0; i < limit; i++) {
+                            if (i > 0) out.append("|");
+                            Object item = sparse.valueAt(i);
+                            out.append(item == null ? "null" : item.getClass().getName());
+                        }
+                        out.append(")");
+                    }
+                }
+            } catch (Throwable error) {
+                out.append("unreadable:").append(error.getClass().getSimpleName());
+            }
+        }
+        return out.append("}").toString();
     }
 
     private static View findAncestorByClass(View target, String className) {
