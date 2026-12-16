@@ -500,8 +500,14 @@ public final class ChatMomentsShare {
                         diagnostic("[video-runtime-meta] adapter-collections="
                                 + describeSelectedFieldsMetadata(adapter,
                                         new String[]{"n","o"}));
+                        diagnostic("[video-methods] adapter="
+                                + describeDeclaredMethodSignatures(adapter, 48));
+                        diagnostic("[video-methods] model="
+                                + describeDeclaredMethodSignatures(model, 48));
                         Object sparseN = readNativeField(adapter, "n");
                         Object modelData = readNativeField(model, "d");
+                        diagnostic("[video-methods] model-data="
+                                + describeDeclaredMethodSignatures(modelData, 32));
                         Object messageRecord = readNativeField(modelData, "b");
                         diagnostic("[video-sparse-n] "
                                 + describeSparseArrayMetadata(sparseN));
@@ -589,6 +595,34 @@ public final class ChatMomentsShare {
             }
         }
         return out.append("}").toString();
+    }
+
+    /**
+     * Lists bounded method signatures only. It never invokes methods or reads their values.
+     * Names, parameter types, and return types help identify media binding/cache APIs.
+     */
+    private static String describeDeclaredMethodSignatures(Object owner, int maxMethods) {
+        if (owner == null) return "owner=null";
+        StringBuilder out = new StringBuilder(owner.getClass().getName()).append("[");
+        int count = 0;
+        for (Class<?> type = owner.getClass();
+             type != null && type != Object.class && count < maxMethods;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Method method : type.getDeclaredMethods()) {
+                if (method.isSynthetic() || method.isBridge()) continue;
+                if (count >= maxMethods) break;
+                if (count++ > 0) out.append(";");
+                out.append(method.getName()).append("(");
+                Class<?>[] parameters = method.getParameterTypes();
+                for (int i = 0; i < parameters.length; i++) {
+                    if (i > 0) out.append(",");
+                    out.append(parameters[i].getSimpleName());
+                }
+                out.append("):").append(method.getReturnType().getSimpleName());
+            }
+        }
+        if (count >= maxMethods) out.append(";...");
+        return out.append("]").toString();
     }
 
     /**
