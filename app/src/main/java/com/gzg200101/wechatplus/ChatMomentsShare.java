@@ -131,6 +131,12 @@ public final class ChatMomentsShare {
                                 + " holder=" + describeInstanceReferenceTypes(holder, null)
                                 + " videoState=" + describeInstanceReferenceTypes(videoState, null));
                         diagnostic("[video-holder-tags] " + describeHolderViewTags(holder));
+                        diagnostic("[video-widget-fields] "
+                                + describeInstanceFieldRuntimeTypes(videoView, 48));
+                        diagnostic("[video-widget-methods] "
+                                + describeDeclaredMethodSignatures(videoView, 48));
+                        diagnostic("[video-widget-tree] "
+                                + describeViewTreeStructure(videoView, 5, 72));
                     }
                 }
             } catch (Throwable error) {
@@ -430,6 +436,39 @@ public final class ChatMomentsShare {
             }
         }
         return out.append("}").toString();
+    }
+
+
+    /**
+     * Describes the video widget's view tree without reading text, tags,
+     * resource identifiers, image pixels, URIs, or listener objects.
+     */
+    private static String describeViewTreeStructure(View root, int maxDepth, int maxNodes) {
+        if (root == null) return "root=null";
+        StringBuilder out = new StringBuilder();
+        appendViewTreeStructure(root, out, 0, maxDepth, maxNodes, new int[]{0});
+        return out.toString();
+    }
+
+    private static void appendViewTreeStructure(View view, StringBuilder out,
+            int depth, int maxDepth, int maxNodes, int[] visited) {
+        if (view == null || visited[0] >= maxNodes) return;
+        if (visited[0]++ > 0) out.append(";");
+        out.append("d").append(depth).append(":").append(view.getClass().getName())
+                .append("{v=").append(view.getVisibility())
+                .append(",size=").append(view.getWidth()).append("x").append(view.getHeight())
+                .append(",click=").append(view.isClickable())
+                .append(",focus=").append(view.isFocusable())
+                .append(",enabled=").append(view.isEnabled());
+        int children = view instanceof ViewGroup
+                ? ((ViewGroup) view).getChildCount() : 0;
+        out.append(",children=").append(children).append("}");
+        if (depth >= maxDepth || !(view instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount() && visited[0] < maxNodes; i++) {
+            appendViewTreeStructure(group.getChildAt(i), out, depth + 1,
+                    maxDepth, maxNodes, visited);
+        }
     }
 
     /**
