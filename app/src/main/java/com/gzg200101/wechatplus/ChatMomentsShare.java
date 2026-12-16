@@ -582,7 +582,8 @@ public final class ChatMomentsShare {
         TextView favoriteLabel = findFavoriteLabel(root, new int[]{0});
         if (favoriteLabel == null) {
             diagnostic("menu tree inspected but 收藏 label absent root="
-                    + root.getClass().getName());
+                    + root.getClass().getName()
+                    + " candidates=" + describeNewMenuLabels(root));
             return;
         }
         diagnostic("favorite menu label matched view="
@@ -679,6 +680,47 @@ public final class ChatMomentsShare {
         item.bringToFront();
         diagnostic("menu item inserted root=" + root.getClass().getName()
                 + " parent=" + parent.getClass().getName());
+    }
+
+    /**
+     * Logs only action labels inside the new WeChat context-menu container.
+     * The scan is limited to gl5.z3 so chat content outside the menu is never read.
+     */
+    private static String describeNewMenuLabels(View root) {
+        View menu = findMenuContainer(root, new int[]{0});
+        if (menu == null) return "gl5.z3=absent";
+        StringBuilder out = new StringBuilder("gl5.z3[");
+        appendMenuLabels(menu, out, new int[]{0});
+        return out.append("]").toString();
+    }
+
+    private static View findMenuContainer(View view, int[] visited) {
+        if (view == null || visited[0]++ >= 120) return null;
+        if ("gl5.z3".equals(view.getClass().getName())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findMenuContainer(group.getChildAt(i), visited);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void appendMenuLabels(View view, StringBuilder out, int[] visited) {
+        if (view == null || visited[0]++ >= 40) return;
+        if (view instanceof TextView) {
+            CharSequence label = ((TextView) view).getText();
+            out.append(view.getClass().getSimpleName()).append("=")
+                    .append(label == null ? "<null>" : label.toString().trim())
+                    .append(";");
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                appendMenuLabels(group.getChildAt(i), out, visited);
+            }
+        }
     }
 
     private static TextView findFavoriteLabel(View view, int[] visited) {
