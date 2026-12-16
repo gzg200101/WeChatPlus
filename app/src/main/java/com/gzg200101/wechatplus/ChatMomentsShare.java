@@ -308,6 +308,22 @@ public final class ChatMomentsShare {
                     }
                 }
             }
+            if (touched != null && bubble == null) {
+                Object nativeMessage = ChatTimestamp.messageForView(touched);
+                if (nativeMessage != null) {
+                    Object type = readNativeField(nativeMessage, "field_type");
+                    Object imagePath = readNativeField(nativeMessage, "field_imgPath");
+                    diagnostic("media message resolved view=" + touched.getClass().getName()
+                            + " messageClass=" + nativeMessage.getClass().getName()
+                            + " type=" + (type instanceof Number ? type : "unknown")
+                            + " imgPathPresent=" + (imagePath instanceof String
+                                    && !((String) imagePath).isEmpty())
+                            + " imgPathLength=" + (imagePath instanceof String
+                                    ? ((String) imagePath).length() : -1));
+                } else {
+                    diagnostic("media message resolve miss hit=" + touched.getClass().getName());
+                }
+            }
             if (bubble == null) {
                 diagnostic("touch ACTION_DOWN hit=none activity=" + activity.getClass().getName()
                         + " raw=" + x + "," + y + " decor=" + decor.getWidth() + "x"
@@ -332,6 +348,22 @@ public final class ChatMomentsShare {
             diagnostic("touch ACTION_DOWN capture skipped kind="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    private static Object readNativeField(Object object, String name) {
+        if (object == null) return null;
+        for (Class<?> type = object.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(object);
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable error) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** Counts visible message text widgets without reading their text or metadata. */
