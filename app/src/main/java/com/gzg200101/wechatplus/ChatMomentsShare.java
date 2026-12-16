@@ -38,6 +38,12 @@ public final class ChatMomentsShare {
     // WeChat opens its popup, so retaining a View reference is unreliable.
     private static volatile String selectedValue;
     private static volatile long selectedAt;
+    // Keep only a weak reference to the exact native message resolved from the
+    // actual long-press receiver. This lets the popup action identify media
+    // messages without retaining a detached chat row or extending message life.
+    private static volatile WeakReference<Object> selectedMessage = new WeakReference<>(null);
+    private static volatile int selectedMessageType = Integer.MIN_VALUE;
+    private static volatile long selectedMessageAt;
 
     /** Routes diagnostics into the module's LSPosed log stream for easy collection. */
     public interface Logger {
@@ -520,6 +526,9 @@ public final class ChatMomentsShare {
             // a multitask container whose transformed bounds obscure the row.
             Object message = ChatTimestamp.messageForView(target);
             if (message == null) {
+                selectedMessage = new WeakReference<>(null);
+                selectedMessageType = Integer.MIN_VALUE;
+                selectedMessageAt = 0L;
                 diagnostic("long-press message resolve miss view="
                         + target.getClass().getName()
                         + " path=" + describeViewPath(target, 10));
@@ -527,6 +536,10 @@ public final class ChatMomentsShare {
             }
             Object type = readNativeField(message, "field_type");
             Object imagePath = readNativeField(message, "field_imgPath");
+            selectedMessage = new WeakReference<>(message);
+            selectedMessageType = type instanceof Number
+                    ? ((Number) type).intValue() : Integer.MIN_VALUE;
+            selectedMessageAt = SystemClock.uptimeMillis();
             diagnostic("long-press message resolved view=" + target.getClass().getName()
                     + " messageClass=" + message.getClass().getName()
                     + " type=" + (type instanceof Number ? type : "unknown")
@@ -802,6 +815,20 @@ public final class ChatMomentsShare {
 
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
+        Object message = selectedMessage.get();
+        long messageAgeMs = selectedMessageAt == 0L ? -1L
+                : SystemClock.uptimeMillis() - selectedMessageAt;
+        if (message != null && messageAgeMs >= 0L && messageAgeMs <= 30000L) {
+            diagnostic("share click has native message cache type=" + selectedMessageType
+                    + " ageMs=" + messageAgeMs + " messageClass="
+                    + message.getClass().getName());
+            if (selectedMessageType != 1 && selectedMessageType != 0) {
+                // Media is deliberately not passed to the text-only composer.
+                // The next media adapter must resolve a real readable file first.
+                toast(root, "已识别媒体消息，媒体文件解析尚未完成");
+                return;
+            }
+        }
         String text = selectedValue;
         long ageMs = selectedAt == 0L ? -1L : SystemClock.uptimeMillis() - selectedAt;
         if (text == null || text.trim().isEmpty() || ageMs < 0L || ageMs > 30000L) {
