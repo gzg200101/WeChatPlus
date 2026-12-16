@@ -325,7 +325,7 @@ public final class ChatMomentsShare {
      * This records class metadata only; it never reads instance fields or invokes methods.
      */
     private static void logVideoModelTypeShapes(ClassLoader loader) {
-        String[] names = {"z61.l0", "ob6.p", "z61.k0", "kk0.r"};
+        String[] names = {"z61.l0", "ob6.p", "z61.k0", "kk0.r", "gp5.bc", "wn5.d"};
         for (String name : names) {
             try {
                 Class<?> type = Class.forName(name, false, loader);
