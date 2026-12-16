@@ -330,30 +330,38 @@ public final class ChatMomentsShare {
             try {
                 Class<?> type = Class.forName(name, false, loader);
                 StringBuilder out = new StringBuilder("[video-model-shape] ")
-                        .append(type.getName()).append("{fields=");
-                java.lang.reflect.Field[] fields = type.getDeclaredFields();
-                int fieldCount = Math.min(fields.length, 64);
-                for (int i = 0; i < fieldCount; i++) {
-                    if (i > 0) out.append(",");
-                    out.append(fields[i].getName()).append(":")
-                            .append(fields[i].getType().getName());
-                }
-                if (fields.length > fieldCount) out.append(",...");
-                out.append(";methods=");
-                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
-                int methodCount = Math.min(methods.length, 64);
-                for (int i = 0; i < methodCount; i++) {
-                    if (i > 0) out.append(",");
-                    java.lang.reflect.Method method = methods[i];
-                    out.append(method.getName()).append("(");
-                    Class<?>[] params = method.getParameterTypes();
-                    for (int p = 0; p < params.length; p++) {
-                        if (p > 0) out.append("|");
-                        out.append(params[p].getName());
+                        .append(type.getName()).append("{hierarchy=");
+                Class<?> current = type;
+                int depth = 0;
+                while (current != null && current != Object.class && depth++ < 8) {
+                    if (depth > 1) out.append("->");
+                    out.append(current.getName()).append("[fields=");
+                    java.lang.reflect.Field[] fields = current.getDeclaredFields();
+                    int fieldCount = Math.min(fields.length, 64);
+                    for (int i = 0; i < fieldCount; i++) {
+                        if (i > 0) out.append(",");
+                        out.append(fields[i].getName()).append(":")
+                                .append(fields[i].getType().getName());
                     }
-                    out.append("):").append(method.getReturnType().getName());
+                    if (fields.length > fieldCount) out.append(",...");
+                    out.append(";methods=");
+                    java.lang.reflect.Method[] methods = current.getDeclaredMethods();
+                    int methodCount = Math.min(methods.length, 64);
+                    for (int i = 0; i < methodCount; i++) {
+                        if (i > 0) out.append(",");
+                        java.lang.reflect.Method method = methods[i];
+                        out.append(method.getName()).append("(");
+                        Class<?>[] params = method.getParameterTypes();
+                        for (int p = 0; p < params.length; p++) {
+                            if (p > 0) out.append("|");
+                            out.append(params[p].getName());
+                        }
+                        out.append("):").append(method.getReturnType().getName());
+                    }
+                    if (methods.length > methodCount) out.append(",...");
+                    out.append("]");
+                    current = current.getSuperclass();
                 }
-                if (methods.length > methodCount) out.append(",...");
                 diagnostic(out.append("}").toString());
             } catch (Throwable error) {
                 diagnostic("[video-model-shape] " + name + " unavailable="
