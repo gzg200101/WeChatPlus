@@ -497,6 +497,8 @@ public final class ChatMomentsShare {
                         diagnostic("[video-runtime-meta] adapter-collections="
                                 + describeSelectedFieldsMetadata(adapter,
                                         new String[]{"n","o"}));
+                        diagnostic("[video-sparse-n] "
+                                + describeSparseArrayMetadata(readNativeField(adapter, "n")));
                         diagnostic("[video-weakref-targets] "
                                 + describeWeakReferenceTargets(readNativeField(adapter, "o")));
                     }
@@ -578,6 +580,39 @@ public final class ChatMomentsShare {
             }
         }
         return out.append("}").toString();
+    }
+
+    /**
+     * Inspects only integer keys and bounded value metadata in the selected SparseArray.
+     * String contents are never emitted; only length and coarse media/path indicators.
+     */
+    private static String describeSparseArrayMetadata(Object value) {
+        if (!(value instanceof android.util.SparseArray)) return "sparse-unavailable";
+        android.util.SparseArray<?> sparse = (android.util.SparseArray<?>) value;
+        StringBuilder out = new StringBuilder("size=").append(sparse.size()).append("[");
+        int limit = Math.min(8, sparse.size());
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) out.append(",");
+            Object item = sparse.valueAt(i);
+            out.append("key=").append(sparse.keyAt(i)).append(":");
+            if (item == null) {
+                out.append("null");
+            } else if (item instanceof String) {
+                String s = (String) item;
+                String lower = s.toLowerCase(java.util.Locale.ROOT);
+                out.append("String(len=").append(s.length())
+                        .append(",pathSep=").append(s.indexOf('/') >= 0 || s.indexOf(92) >= 0)
+                        .append(",url=").append(lower.startsWith("http://")
+                                || lower.startsWith("https://") || lower.startsWith("file://"))
+                        .append(",videoExt=").append(lower.endsWith(".mp4")
+                                || lower.endsWith(".mov") || lower.endsWith(".m4v")
+                                || lower.endsWith(".3gp")).append(")");
+            } else {
+                out.append(item.getClass().getName());
+            }
+        }
+        if (sparse.size() > limit) out.append(",...");
+        return out.append("]").toString();
     }
 
     /**
