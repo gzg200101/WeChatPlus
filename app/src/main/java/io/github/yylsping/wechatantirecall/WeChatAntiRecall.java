@@ -177,24 +177,54 @@ public final class WeChatAntiRecall extends XposedModule {
             Throwable cause = error;
             while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
             info("[3204-diagnostic] 3202 reflection map mismatch: "
-                    + cause.getClass().getSimpleName() + ":"
-                    + String.valueOf(cause.getMessage()));
+                    + cause.getClass().getSimpleName() + ":" + String.valueOf(cause.getMessage()));
         }
+        inspect3204ClassHierarchy(loader, "com.tencent.mm.storage.f9");
+        inspect3204ClassHierarchy(loader, "com.tencent.mm.storage.g9");
+        inspect3204ClassHierarchy(loader, "com.tencent.mm.ui.chatting.viewitems.un");
+    }
+
+    /**
+     * 3204 read-only migration probe. The old diagnostic inspected only
+     * getDeclaredFields(), which misses inherited message fields. Walk the
+     * complete superclass chain and report signatures only; never read values.
+     */
+    private void inspect3204ClassHierarchy(ClassLoader loader, String className) {
         try {
-            Class<?> message = Class.forName("com.tencent.mm.storage.f9", false, loader);
-            StringBuilder out = new StringBuilder("[3204-diagnostic] messageClass=")
-                    .append(message.getName()).append(" fields=");
-            for (Field field : message.getDeclaredFields()) {
-                if (field.getName().startsWith("field_")
-                        || "field_createTime".equals(field.getName())
-                        || "field_isSend".equals(field.getName())) {
-                    out.append(field.getName()).append(":")
-                            .append(field.getType().getName()).append(",");
+            Class<?> type = Class.forName(className, false, loader);
+            int depth = 0;
+            for (Class<?> current = type; current != null && current != Object.class && depth < 12;
+                    current = current.getSuperclass(), depth++) {
+                StringBuilder out = new StringBuilder("[3204-diagnostic] hierarchy ")
+                        .append(className).append(" level=").append(depth)
+                        .append(" type=").append(current.getName()).append(" fields=");
+                Field[] fields = current.getDeclaredFields();
+                int count = Math.min(fields.length, 100);
+                for (int i = 0; i < count; i++) {
+                    if (i > 0) out.append(",");
+                    Field field = fields[i];
+                    out.append(field.getName()).append(":").append(field.getType().getName());
                 }
+                if (fields.length > count) out.append(",...");
+                out.append(" methods=");
+                Method[] methods = current.getDeclaredMethods();
+                int methodCount = Math.min(methods.length, 100);
+                for (int i = 0; i < methodCount; i++) {
+                    if (i > 0) out.append(",");
+                    Method method = methods[i];
+                    out.append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int p = 0; p < params.length; p++) {
+                        if (p > 0) out.append("|");
+                        out.append(params[p].getName());
+                    }
+                    out.append("):").append(method.getReturnType().getName());
+                }
+                if (methods.length > methodCount) out.append(",...");
+                info(out.toString());
             }
-            info(out.toString());
         } catch (Throwable error) {
-            info("[3204-diagnostic] message class inspection failed: "
+            info("[3204-diagnostic] class inspection failed: " + className + " "
                     + error.getClass().getSimpleName());
         }
     }
