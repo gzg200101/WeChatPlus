@@ -210,10 +210,18 @@ public final class ChatTimestamp {
 
     /** Resolve the native message bound to the chat row containing a touched media view. */
     public static Object messageForView(View target) {
-        for (View current = target; current != null;
+        // MVVM media widgets in WeChat 8.0.80 can sit inside a chat-item
+        // wrapper that does not contain the legacy avatar view. Do not require
+        // isRow() for this read-only lookup: inspect only the touched view and
+        // its bounded ancestor chain, accepting only the verified native f9
+        // message wrapper handled by messageFromTag().
+        int depth = 0;
+        for (View current = target; current != null && depth++ < 14;
              current = current.getParent() instanceof View ? (View) current.getParent() : null) {
-            if (isRow(current)) {
-                Object message = resolveMessage(current, current, -1, -1);
+            Object message = messageFromTag(current.getTag());
+            if (message != null) return message;
+            if (current instanceof ViewGroup) {
+                message = resolveMessage(current, current, -1, -1);
                 if (message != null) return message;
             }
         }
