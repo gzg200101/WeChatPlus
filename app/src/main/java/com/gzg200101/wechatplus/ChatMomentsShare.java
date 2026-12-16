@@ -137,6 +137,15 @@ public final class ChatMomentsShare {
                                 + describeDeclaredMethodSignatures(videoView, 48));
                         diagnostic("[video-widget-tree] "
                                 + describeViewTreeStructure(videoView, 5, 72));
+                        Object viewModel = invokeNativeNoArg(videoView, "getViewModel");
+                        diagnostic("[video-viewmodel] "
+                                + describeInstanceFieldRuntimeTypes(viewModel, 48));
+                        diagnostic("[video-viewmodel-methods] "
+                                + describeDeclaredMethodSignatures(viewModel, 48));
+                        diagnostic("[video-state-fields] "
+                                + describeInstanceFieldRuntimeTypes(videoState, 48));
+                        diagnostic("[video-state-methods] "
+                                + describeDeclaredMethodSignatures(videoState, 48));
                     }
                 }
             } catch (Throwable error) {
@@ -1144,6 +1153,26 @@ public final class ChatMomentsShare {
                 + " readable=" + (file != null && file.canRead())
                 + " bytes=" + (file != null && file.isFile() ? file.length() : -1);
     }
+    /** Invokes only the known zero-argument ViewModel accessor on the video widget. */
+    private static Object invokeNativeNoArg(Object object, String name) {
+        if (object == null || name == null) return null;
+        for (Class<?> type = object.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Method method = type.getDeclaredMethod(name);
+                if (method.getParameterTypes().length != 0) return null;
+                method.setAccessible(true);
+                return method.invoke(object);
+            } catch (NoSuchMethodException ignored) {
+            } catch (Throwable error) {
+                diagnostic("[video-accessor] name=" + name + " failed="
+                        + error.getClass().getSimpleName());
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static Object readNativeField(Object object, String name) {
         if (object == null) return null;
         for (Class<?> type = object.getClass(); type != null && type != Object.class;
