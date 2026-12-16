@@ -405,6 +405,9 @@ public final class ChatMomentsShare {
                 Object child = childField.get(tag);
                 out.append(" childA=").append(describeSafeStringFieldStats(child));
                 out.append(" childA-shape=").append(describeSafeFieldRuntimeShape(child));
+                // wn5.d.i is a b0 reference not yet inspected; report only its
+                // runtime field types and safe String metadata, without invoking methods.
+                out.append(" childA-i=").append(describeSelectedReferenceMetadata(child, "i"));
                 // wn5.d.d is the only non-null media-related reference found so far.
                 // Inspect its field declarations and runtime metadata only; never invoke methods.
                 try {
