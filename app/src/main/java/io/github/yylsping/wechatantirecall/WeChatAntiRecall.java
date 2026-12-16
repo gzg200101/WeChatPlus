@@ -1102,12 +1102,13 @@ public final class WeChatAntiRecall extends XposedModule {
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
             if (versionCode == 3204L) {
-                // Keep the 3204 migration isolated from unverified Moments/ad hooks.
-                // The per-message timestamp overlay is a view-only feature with its own
-                // guarded observer; enable it independently without touching recall hooks.
+                // Reuse the existing, narrowly filtered SnsInfo deletion-update guard.
+                // Keep unrelated Moments/ad hooks disabled and preserve the working
+                // chat timestamp observer without changing its implementation.
+                hookSnsAntiRecall(loader);
                 hookChatTimestamp(loader);
-                this.info("3204 anti-recall core + isolated exact-message-time observer installed; "
-                        + "Moments/ad hooks remain disabled pending separate validation");
+                this.info("3204 chat recall core + Moments SnsInfo anti-recall + "
+                        + "exact-message-time observer installed; Moments/ad filtering remains disabled");
                 return;
             }
             hookSnsAntiRecall(loader);
@@ -1847,8 +1848,8 @@ public final class WeChatAntiRecall extends XposedModule {
                 failure("Moments anti-recall database hook failed: " + className, error);
             }
         }
-        info("Moments anti-recall hooks installed=" + installed
-                + " (WeChat 8.0.80 / 3202; device verification pending)");
+        info("Moments anti-recall SnsInfo update hooks installed=" + installed
+                + "; deletion-field filter active for supported WeChat build");
     }
 
     /**
