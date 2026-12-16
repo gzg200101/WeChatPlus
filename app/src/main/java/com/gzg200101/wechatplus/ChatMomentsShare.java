@@ -480,6 +480,53 @@ public final class ChatMomentsShare {
                 + " readable=" + (file != null && file.canRead())
                 + " bytes=" + (file != null && file.isFile() ? file.length() : -1);
     }
+    /**
+     * Read-only signature probe for the selected native message. It reports
+     * member names, declared/runtime types and string lengths only; it never
+     * emits field contents, media paths, hashes, URLs or account identifiers.
+     */
+    private static String describeNativeMessageFieldShape(Object message) {
+        if (message == null) return "message=null";
+        StringBuilder out = new StringBuilder(message.getClass().getName()).append("{");
+        int count = 0;
+        for (Class<?> type = message.getClass();
+             type != null && type != Object.class && count < 80;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || field.isSynthetic()) continue;
+                if (count++ > 0) out.append(",");
+                out.append(field.getName()).append(":")
+                        .append(field.getType().getSimpleName()).append("=");
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(message);
+                    if (value == null) {
+                        out.append("null");
+                    } else {
+                        out.append(value.getClass().getSimpleName());
+                        if (value instanceof String) {
+                            out.append("(length=").append(((String) value).length()).append(")");
+                        } else if (value.getClass().isArray()) {
+                            out.append("(length=").append(java.lang.reflect.Array.getLength(value)).append(")");
+                        } else if (value instanceof java.util.Collection) {
+                            out.append("(size=").append(((java.util.Collection<?>) value).size()).append(")");
+                        } else if (value instanceof java.util.Map) {
+                            out.append("(size=").append(((java.util.Map<?, ?>) value).size()).append(")");
+                        }
+                    }
+                } catch (Throwable error) {
+                    out.append("unreadable:").append(error.getClass().getSimpleName());
+                }
+                if (count >= 80) {
+                    out.append(",...");
+                    break;
+                }
+            }
+        }
+        return out.append("}").toString();
+    }
+
     private static Object readNativeField(Object object, String name) {
         if (object == null) return null;
         for (Class<?> type = object.getClass(); type != null && type != Object.class;
@@ -956,6 +1003,8 @@ public final class ChatMomentsShare {
             diagnostic("share click media locator "
                     + describeMediaLocator(readNativeField(message, "field_imgPath")));
             if (selectedMessageType != 1 && selectedMessageType != 0) {
+                diagnostic("native message field shape "
+                        + describeNativeMessageFieldShape(message));
                 // Media is deliberately not passed to the text-only composer.
                 // The next media adapter must resolve a real readable file first.
                 toast(root, "已识别媒体消息，媒体文件解析尚未完成");
