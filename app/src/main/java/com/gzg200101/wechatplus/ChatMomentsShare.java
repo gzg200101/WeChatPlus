@@ -263,6 +263,28 @@ public final class ChatMomentsShare {
         return out.append("}").toString();
     }
 
+    /** Reads one named object reference and reports metadata only; never invokes methods. */
+    private static String describeSelectedReferenceMetadata(Object owner, String fieldName) {
+        if (owner == null) return "null";
+        for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField(fieldName);
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) return "static";
+                field.setAccessible(true);
+                Object value = field.get(owner);
+                if (value == null) return "null";
+                return value.getClass().getName()
+                        + " shape=" + describeSafeFieldRuntimeShape(value)
+                        + " strings=" + describeSafeStringFieldStats(value);
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable error) {
+                return "unreadable:" + error.getClass().getSimpleName();
+            }
+        }
+        return "not-found";
+    }
+
     /** Inspects only the gp5.bc tag and its wn5.d child; no methods are invoked. */
     private static String describeVideoTagStringStats(Object tag) {
         if (tag == null || !"gp5.bc".equals(tag.getClass().getName())) return "";
@@ -290,6 +312,12 @@ public final class ChatMomentsShare {
                             .append(describeSafeFieldRuntimeShape(dataObject));
                     out.append(" childA-d-strings=")
                             .append(describeSafeStringFieldStats(dataObject));
+                    // dp5.a exposes two object references (cm5.d and storage.f9).
+                    // Inspect only their runtime field metadata; no methods or raw values.
+                    out.append(" childA-d-a=")
+                            .append(describeSelectedReferenceMetadata(dataObject, "a"));
+                    out.append(" childA-d-b=")
+                            .append(describeSelectedReferenceMetadata(dataObject, "b"));
                 } catch (Throwable dataError) {
                     out.append(" childA-d=unreadable:")
                             .append(dataError.getClass().getSimpleName());
