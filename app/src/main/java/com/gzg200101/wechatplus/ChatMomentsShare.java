@@ -446,6 +446,9 @@ public final class ChatMomentsShare {
                             .append(dataError.getClass().getSimpleName());
                 }
                 out.append(" tag-shape=").append(describeSafeFieldRuntimeShape(tag));
+                // gp5.bc.d is the row adapter reference (gp5.ac); inspect its
+                // runtime fields without invoking adapter methods or logging values.
+                out.append(" tag-d=").append(describeSelectedReferenceMetadata(tag, "d"));
             } else {
                 out.append(" childA=not-found");
             }
@@ -604,7 +607,7 @@ public final class ChatMomentsShare {
      * This records class metadata only; it never reads instance fields or invokes methods.
      */
     private static void logVideoModelTypeShapes(ClassLoader loader) {
-        String[] names = {"z61.l0", "ob6.p", "z61.k0", "kk0.r", "gp5.bc", "wn5.d"};
+        String[] names = {"z61.l0", "ob6.p", "z61.k0", "kk0.r", "gp5.bc", "wn5.d", "gp5.ac", "dp5.a", "dp5.a1", "hp5.p0"};
         for (String name : names) {
             try {
                 Class<?> type = Class.forName(name, false, loader);
