@@ -403,19 +403,25 @@ public final class ShareUiProbe {
                                 .append(drawable == null ? "null" : drawable.getClass().getName())
                                 .append('}');
                     }
-                    // Read labels only from the two known text IDs used by the
-                    // long-press PopupWindow menu. Never read arbitrary TextViews
-                    // or text from the Activity/chat content tree.
-                    if (root.getClass().getName().equals("android.widget.PopupWindow$PopupDecorView")
-                            && windowType == 1000
-                            && view instanceof android.widget.TextView
-                            && ("szw".equals(resourceName) || "ju0".equals(resourceName))) {
+                    // Read text only inside the observed WeChat long-press menu
+                    // container (gl5.d5) under PopupDecorView. This captures changed
+                    // resource IDs on newer builds without touching chat content.
+                    boolean popupMenuNode = root.getClass().getName().equals(
+                            "android.widget.PopupWindow$PopupDecorView") && windowType == 1000
+                            && isInsideMenuContainer(view, root);
+                    if (popupMenuNode && view instanceof android.widget.TextView) {
                         CharSequence label = ((android.widget.TextView) view).getText();
                         if (label != null) {
                             String safeLabel = label.toString().replaceAll("[\\r\\n\\t]+", " ").trim();
                             if (safeLabel.length() > 80) safeLabel = safeLabel.substring(0, 80);
                             candidates.append("{menuLabel=").append(safeLabel).append('}');
                         }
+                    }
+                    if (popupMenuNode && view.getContentDescription() != null) {
+                        String description = view.getContentDescription().toString()
+                                .replaceAll("[\\r\\n\\t]+", " ").trim();
+                        if (description.length() > 80) description = description.substring(0, 80);
+                        if (!description.isEmpty()) candidates.append("{menuDesc=").append(description).append('}');
                     }
                     reported++;
                 }
@@ -438,6 +444,18 @@ public final class ShareUiProbe {
         } catch (Throwable error) {
             warn(logger, "[ShareProbe] window-root inspection failed", error);
         }
+    }
+
+    private static boolean isInsideMenuContainer(View view, View root) {
+        View current = view;
+        int depth = 0;
+        while (current != null && depth++ < 24) {
+            if ("gl5.d5".equals(current.getClass().getName())) return true;
+            if (current == root) break;
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
     }
 
     /**
