@@ -115,10 +115,20 @@ public final class ChatMomentsShare {
                     line.append(" tagShape=").append(describeDiagnosticObjectShape(tag));
                     line.append(" tagTypeDeps=").append(describeDiagnosticTypeDependencies(
                             tag.getClass()));
+                    line.append(" tagInstanceRefs=").append(describeInstanceReferenceTypes(tag,
+                            new String[]{"b","c","d","e","f","g","h","i","j","k","l","m","n","o"}));
                 }
                 diagnostic(line.toString());
                 if (tag != null && level == 6) {
                     logVideoModelTypeShapes(tag.getClass().getClassLoader());
+                    View videoView = findAncestorByClass(target,
+                            "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingVideoMvvmView");
+                    if (videoView != null) {
+                        Object holder = readNativeField(videoView, "g");
+                        diagnostic("[video-instance] viewHolderField="
+                                + describeInstanceReferenceTypes(videoView, new String[]{"g","h"})
+                                + " holder=" + describeInstanceReferenceTypes(holder, null));
+                    }
                 }
             } catch (Throwable error) {
                 diagnostic("[video-ancestor] level=" + level + " skipped="
@@ -127,6 +137,50 @@ public final class ChatMomentsShare {
             ViewParent parent = current.getParent();
             current = parent instanceof View ? (View) parent : null;
         }
+    }
+
+    /** Logs runtime classes of selected object references only; never logs values. */
+    private static String describeInstanceReferenceTypes(Object owner, String[] selectedNames) {
+        if (owner == null) return "null";
+        StringBuilder out = new StringBuilder(owner.getClass().getName()).append("{");
+        int count = 0;
+        for (Class<?> type = owner.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                if (selectedNames != null) {
+                    boolean selected = false;
+                    for (String name : selectedNames) if (name.equals(field.getName())) {
+                        selected = true; break;
+                    }
+                    if (!selected) continue;
+                }
+                if (count++ >= 20) { out.append("..."); return out.append("}").toString(); }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(owner);
+                    if (count > 1) out.append(",");
+                    out.append(field.getName()).append(":")
+                            .append(value == null ? "null" : value.getClass().getName());
+                    if (value instanceof java.util.Map) {
+                        out.append("(size=").append(((java.util.Map<?, ?>) value).size()).append(")");
+                    } else if (value instanceof android.util.SparseArray) {
+                        out.append("(size=").append(((android.util.SparseArray<?>) value).size()).append(")");
+                    }
+                } catch (Throwable error) {
+                    out.append(field.getName()).append(":unreadable");
+                }
+            }
+        }
+        return out.append("}").toString();
+    }
+
+    private static View findAncestorByClass(View target, String className) {
+        for (View current = target; current != null;
+             current = current.getParent() instanceof View ? (View) current.getParent() : null) {
+            if (className.equals(current.getClass().getName())) return current;
+        }
+        return null;
     }
 
     /**
