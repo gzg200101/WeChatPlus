@@ -1102,8 +1102,12 @@ public final class WeChatAntiRecall extends XposedModule {
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
             if (versionCode == 3204L) {
-                this.info("3204 anti-recall core hooks installed at Application.attach; "
-                        + "optional Moments/ad/timestamp hooks remain disabled pending separate validation");
+                // Keep the 3204 migration isolated from unverified Moments/ad hooks.
+                // The per-message timestamp overlay is a view-only feature with its own
+                // guarded observer; enable it independently without touching recall hooks.
+                hookChatTimestamp(loader);
+                this.info("3204 anti-recall core + isolated exact-message-time observer installed; "
+                        + "Moments/ad hooks remain disabled pending separate validation");
                 return;
             }
             hookSnsAntiRecall(loader);
