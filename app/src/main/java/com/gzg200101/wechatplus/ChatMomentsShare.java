@@ -109,6 +109,9 @@ public final class ChatMomentsShare {
                             tag.getClass()));
                 }
                 diagnostic(line.toString());
+                if (tag != null && level == 6) {
+                    logVideoModelTypeShapes(tag.getClass().getClassLoader());
+                }
             } catch (Throwable error) {
                 diagnostic("[video-ancestor] level=" + level + " skipped="
                         + error.getClass().getSimpleName());
@@ -214,6 +217,48 @@ public final class ChatMomentsShare {
             out.append("shape-error=").append(error.getClass().getSimpleName());
         }
         return out.append("]").toString();
+    }
+
+    /**
+     * Focused read-only signatures for the video row's message/model classes.
+     * This records class metadata only; it never reads instance fields or invokes methods.
+     */
+    private static void logVideoModelTypeShapes(ClassLoader loader) {
+        String[] names = {"z61.l0", "ob6.p", "z61.k0", "kk0.r"};
+        for (String name : names) {
+            try {
+                Class<?> type = Class.forName(name, false, loader);
+                StringBuilder out = new StringBuilder("[video-model-shape] ")
+                        .append(type.getName()).append("{fields=");
+                java.lang.reflect.Field[] fields = type.getDeclaredFields();
+                int fieldCount = Math.min(fields.length, 64);
+                for (int i = 0; i < fieldCount; i++) {
+                    if (i > 0) out.append(",");
+                    out.append(fields[i].getName()).append(":")
+                            .append(fields[i].getType().getName());
+                }
+                if (fields.length > fieldCount) out.append(",...");
+                out.append(";methods=");
+                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+                int methodCount = Math.min(methods.length, 64);
+                for (int i = 0; i < methodCount; i++) {
+                    if (i > 0) out.append(",");
+                    java.lang.reflect.Method method = methods[i];
+                    out.append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int p = 0; p < params.length; p++) {
+                        if (p > 0) out.append("|");
+                        out.append(params[p].getName());
+                    }
+                    out.append("):").append(method.getReturnType().getName());
+                }
+                if (methods.length > methodCount) out.append(",...");
+                diagnostic(out.append("}").toString());
+            } catch (Throwable error) {
+                diagnostic("[video-model-shape] " + name + " unavailable="
+                        + error.getClass().getSimpleName());
+            }
+        }
     }
 
     private ChatMomentsShare() { }
