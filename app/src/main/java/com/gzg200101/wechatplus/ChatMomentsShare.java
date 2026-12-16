@@ -46,6 +46,7 @@ public final class ChatMomentsShare {
     private static volatile Object selectedMessage;
     private static volatile int selectedMessageType = Integer.MIN_VALUE;
     private static volatile long selectedMessageAt;
+    private static volatile boolean mediaClassScanDone;
 
     /** Routes diagnostics into the module's LSPosed log stream for easy collection. */
     public interface Logger {
@@ -532,47 +533,80 @@ public final class ChatMomentsShare {
      * host methods or reads instance values; this is used to map the exact
      * 8.0.80 runtime before attempting any media access.
      */
+    /**
+     * Read-only runtime DEX index probe. The two guessed manager class names
+     * were absent on this exact WeChat build, so enumerate class names from
+     * the host class loader and report only WeChat media-related class names.
+     * No WeChat methods are invoked and no field values or file paths are read.
+     */
     private static void probeMediaManagerSignatures(ClassLoader loader) {
-        if (loader == null) return;
-        String[] names = new String[]{
-                "com.tencent.mm.modelimage.r",
-                "com.tencent.mm.modelvideo.ab",
-                "com.tencent.mm.modelvideo.z"
-        };
-        for (String name : names) {
-            try {
-                Class<?> type = Class.forName(name, false, loader);
-                StringBuilder out = new StringBuilder("[media-api-probe] ")
-                        .append(name).append(" fields=");
-                java.lang.reflect.Field[] fields = type.getDeclaredFields();
-                int fieldLimit = Math.min(fields.length, 24);
-                for (int i = 0; i < fieldLimit; i++) {
-                    if (i > 0) out.append(",");
-                    out.append(fields[i].getName()).append(":")
-                            .append(fields[i].getType().getName());
-                }
-                if (fields.length > fieldLimit) out.append(",...");
-                out.append(" methods=");
-                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
-                int methodLimit = Math.min(methods.length, 48);
-                for (int i = 0; i < methodLimit; i++) {
-                    if (i > 0) out.append(";");
-                    java.lang.reflect.Method method = methods[i];
-                    out.append(java.lang.reflect.Modifier.isStatic(method.getModifiers()) ? "static " : "")
-                            .append(method.getName()).append("(");
-                    Class<?>[] params = method.getParameterTypes();
-                    for (int j = 0; j < params.length; j++) {
-                        if (j > 0) out.append(",");
-                        out.append(params[j].getName());
-                    }
-                    out.append("):").append(method.getReturnType().getName());
-                }
-                if (methods.length > methodLimit) out.append(";...");
-                diagnostic(out.toString());
-            } catch (Throwable error) {
-                diagnostic("[media-api-probe] " + name + " unavailable="
-                        + error.getClass().getSimpleName());
+        if (loader == null || mediaClassScanDone) return;
+        synchronized (ChatMomentsShare.class) {
+            if (mediaClassScanDone) return;
+            mediaClassScanDone = true;
+        }
+        try {
+            Object pathList = null;
+            for (Class<?> owner = loader.getClass(); owner != null; owner = owner.getSuperclass()) {
+                try {
+                    java.lang.reflect.Field field = owner.getDeclaredField("pathList");
+                    field.setAccessible(true);
+                    pathList = field.get(loader);
+                    break;
+                } catch (NoSuchFieldException ignored) { }
             }
+            if (pathList == null) {
+                diagnostic("[media-class-scan] classLoaderPathList=unavailable");
+                return;
+            }
+            java.lang.reflect.Field elementsField = pathList.getClass().getDeclaredField("dexElements");
+            elementsField.setAccessible(true);
+            Object elementsValue = elementsField.get(pathList);
+            if (elementsValue == null || !elementsValue.getClass().isArray()) {
+                diagnostic("[media-class-scan] dexElements=unavailable");
+                return;
+            }
+            java.util.TreeSet<String> matches = new java.util.TreeSet<>();
+            int dexCount = java.lang.reflect.Array.getLength(elementsValue);
+            for (int i = 0; i < dexCount; i++) {
+                Object element = java.lang.reflect.Array.get(elementsValue, i);
+                if (element == null) continue;
+                Object dexFile = null;
+                for (Class<?> owner = element.getClass(); owner != null; owner = owner.getSuperclass()) {
+                    try {
+                        java.lang.reflect.Field field = owner.getDeclaredField("dexFile");
+                        field.setAccessible(true);
+                        dexFile = field.get(element);
+                        break;
+                    } catch (NoSuchFieldException ignored) { }
+                }
+                if (!(dexFile instanceof dalvik.system.DexFile)) continue;
+                java.util.Enumeration<String> entries =
+                        ((dalvik.system.DexFile) dexFile).entries();
+                while (entries.hasMoreElements()) {
+                    String name = entries.nextElement();
+                    if (name == null || !name.startsWith("com.tencent.mm.")) continue;
+                    String lower = name.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.contains("modelimage") || lower.contains("modelvideo")
+                            || lower.contains("imginfo") || lower.contains("videoinfo")
+                            || lower.contains("media")) {
+                        matches.add(name);
+                    }
+                }
+            }
+            diagnostic("[media-class-scan] dexCount=" + dexCount
+                    + " matchedCount=" + matches.size());
+            int count = 0;
+            for (String name : matches) {
+                if (count++ >= 160) {
+                    diagnostic("[media-class-scan] outputTruncated=true");
+                    break;
+                }
+                diagnostic("[media-class-name] " + name);
+            }
+        } catch (Throwable error) {
+            diagnostic("[media-class-scan] failed="
+                    + error.getClass().getSimpleName());
         }
     }
 
