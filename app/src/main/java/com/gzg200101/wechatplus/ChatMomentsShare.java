@@ -202,7 +202,7 @@ public final class ChatMomentsShare {
                     } else {
                         String lower = value.toLowerCase(java.util.Locale.ROOT);
                         boolean slash = value.indexOf('/') >= 0
-                                || value.indexOf(String.fromCharCode(92)) >= 0;
+                                || value.indexOf(92) >= 0;
                         boolean extension = lower.endsWith(".mp4") || lower.endsWith(".mov")
                                 || lower.endsWith(".m4v") || lower.endsWith(".3gp")
                                 || lower.endsWith(".jpg") || lower.endsWith(".jpeg")
