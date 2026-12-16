@@ -1035,9 +1035,17 @@ public final class WeChatAntiRecall extends XposedModule {
             VersionSpec spec = findVersionSpec(info.versionName, versionCode);
             if (spec == null) {
                 this.info("unsupported version; business hooks are not installed");
-                if ("8.0.80".equals(info.versionName) && versionCode == 3204L) {
+                // 3204 diagnostics are keyed by the observed versionCode first.
+                // Some WeChat distribution channels may report a variant versionName;
+                // do not silently skip the migration diagnostics because of that string.
+                if (versionCode == 3204L) {
+                    this.info("[3204-diagnostic] migration path entered; reportedVersionName="
+                            + info.versionName + " reportedVersionCode=" + versionCode);
                     diagnose3204Compatibility(loader);
                     installChatMomentsShare3204Probe();
+                } else if ("8.0.80".equals(info.versionName)) {
+                    this.info("[3204-diagnostic] versionName matched 8.0.80 but versionCode="
+                            + versionCode + "; expected 3204, migration probe skipped");
                 }
                 return;
             }
