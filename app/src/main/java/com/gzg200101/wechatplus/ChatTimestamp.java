@@ -208,6 +208,18 @@ public final class ChatTimestamp {
         if (state != null) state.reserveAndDraw(view);
     };
 
+    /** Resolve the native message bound to the chat row containing a touched media view. */
+    public static Object messageForView(View target) {
+        for (View current = target; current != null;
+             current = current.getParent() instanceof View ? (View) current.getParent() : null) {
+            if (isRow(current)) {
+                Object message = resolveMessage(current, current, -1, -1);
+                if (message != null) return message;
+            }
+        }
+        return null;
+    }
+
     private static Object resolveMessage(View row, View content, int avatarId, int maskId) {
         // WeChat 8.0.80 has two holder layouts. Prefer the holder's bound message
         // controls; scanning arbitrary long-clickable descendants can find nested
