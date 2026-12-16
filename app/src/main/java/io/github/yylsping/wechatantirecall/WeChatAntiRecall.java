@@ -141,6 +141,48 @@ public final class WeChatAntiRecall extends XposedModule {
                     "c",
                     "b",
                     "e"
+            ) ,
+            new VersionSpec(
+                    "8.0.80",
+                    3204L,
+                    "com.tencent.mm.storage.f9",
+                    "com.tencent.mm.storage.g9",
+                    "c61.h9",
+                    "c61.aa",
+                    "c61.t",
+                    "com.tencent.mm.modelbase.p0",
+                    "com.tencent.mm.pluginsdk.ui.span.z0",
+                    "com.tencent.mm.ui.chatting.viewitems.un",
+                    "wn5.d",
+                    "com.tencent.mm.autogen.events.ScrollChattingUIConversationListEvent",
+                    "b",
+                    "v",
+                    "k4",
+                    "V2",
+                    "D0",
+                    "j",
+                    "P0",
+                    "g2",
+                    "L0",
+                    "t1",
+                    "c1",
+                    "f1",
+                    "k1",
+                    "s1",
+                    "w3",
+                    "q1",
+                    "z",
+                    "c",
+                    "a",
+                    "d",
+                    "b",
+                    "b",
+                    "c",
+                    "g",
+                    "a",
+                    "c",
+                    "b",
+                    "e"
             )
     };
 
@@ -1059,6 +1101,11 @@ public final class WeChatAntiRecall extends XposedModule {
             hookNativeLocatorSpan(cache);
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
+            if (versionCode == 3204L) {
+                this.info("3204 anti-recall core hooks installed at Application.attach; "
+                        + "optional Moments/ad/timestamp hooks remain disabled pending separate validation");
+                return;
+            }
             hookSnsAntiRecall(loader);
             hookMomentsAds(loader);
             hookChatTimestamp(loader);
