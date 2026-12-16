@@ -280,6 +280,20 @@ public final class ChatMomentsShare {
                 Object child = childField.get(tag);
                 out.append(" childA=").append(describeSafeStringFieldStats(child));
                 out.append(" childA-shape=").append(describeSafeFieldRuntimeShape(child));
+                // wn5.d.d is the only non-null media-related reference found so far.
+                // Inspect its field declarations and runtime metadata only; never invoke methods.
+                try {
+                    java.lang.reflect.Field dataField = child.getClass().getDeclaredField("d");
+                    dataField.setAccessible(true);
+                    Object dataObject = dataField.get(child);
+                    out.append(" childA-d-shape=")
+                            .append(describeSafeFieldRuntimeShape(dataObject));
+                    out.append(" childA-d-strings=")
+                            .append(describeSafeStringFieldStats(dataObject));
+                } catch (Throwable dataError) {
+                    out.append(" childA-d=unreadable:")
+                            .append(dataError.getClass().getSimpleName());
+                }
                 out.append(" tag-shape=").append(describeSafeFieldRuntimeShape(tag));
             } else {
                 out.append(" childA=not-found");
