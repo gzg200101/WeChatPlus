@@ -459,6 +459,27 @@ public final class ChatMomentsShare {
         }
     }
 
+    /** Reports safe media-locator metadata; never logs the actual path or hash. */
+    private static String describeMediaLocator(Object value) {
+        if (!(value instanceof String)) return "kind=" + (value == null ? "null" : value.getClass().getSimpleName());
+        String locator = ((String) value).trim();
+        if (locator.isEmpty()) return "empty";
+        boolean absolute = locator.startsWith("/");
+        boolean hasSeparator = locator.indexOf('/') >= 0 || locator.indexOf((char) 92) >= 0;
+        String lower = locator.toLowerCase(java.util.Locale.ROOT);
+        String extension = lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "jpeg"
+                : lower.endsWith(".png") ? "png"
+                : lower.endsWith(".webp") ? "webp"
+                : lower.endsWith(".mp4") ? "mp4"
+                : lower.endsWith(".dat") ? "dat" : "none";
+        java.io.File file = absolute ? new java.io.File(locator) : null;
+        return "length=" + locator.length() + " absolute=" + absolute
+                + " separator=" + hasSeparator + " extension=" + extension
+                + " exists=" + (file != null && file.exists())
+                + " file=" + (file != null && file.isFile())
+                + " readable=" + (file != null && file.canRead())
+                + " bytes=" + (file != null && file.isFile() ? file.length() : -1);
+    }
     private static Object readNativeField(Object object, String name) {
         if (object == null) return null;
         for (Class<?> type = object.getClass(); type != null && type != Object.class;
@@ -650,6 +671,7 @@ public final class ChatMomentsShare {
                             && !((String) imagePath).isEmpty())
                     + " imgPathLength=" + (imagePath instanceof String
                             ? ((String) imagePath).length() : -1));
+            diagnostic("media locator metadata " + describeMediaLocator(imagePath));
         } catch (Throwable error) {
             diagnostic("long-press message resolve skipped kind="
                     + error.getClass().getSimpleName());
@@ -931,6 +953,8 @@ public final class ChatMomentsShare {
             diagnostic("share click has native message cache type=" + selectedMessageType
                     + " ageMs=" + messageAgeMs + " messageClass="
                     + message.getClass().getName());
+            diagnostic("share click media locator "
+                    + describeMediaLocator(readNativeField(message, "field_imgPath")));
             if (selectedMessageType != 1 && selectedMessageType != 0) {
                 // Media is deliberately not passed to the text-only composer.
                 // The next media adapter must resolve a real readable file first.
