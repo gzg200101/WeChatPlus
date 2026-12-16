@@ -497,8 +497,13 @@ public final class ChatMomentsShare {
                         diagnostic("[video-runtime-meta] adapter-collections="
                                 + describeSelectedFieldsMetadata(adapter,
                                         new String[]{"n","o"}));
+                        Object sparseN = readNativeField(adapter, "n");
+                        Object modelData = readNativeField(model, "d");
+                        Object messageRecord = readNativeField(modelData, "b");
                         diagnostic("[video-sparse-n] "
-                                + describeSparseArrayMetadata(readNativeField(adapter, "n")));
+                                + describeSparseArrayMetadata(sparseN));
+                        diagnostic("[video-sparse-correl] "
+                                + describeSparseArrayCorrelations(sparseN, messageRecord));
                         diagnostic("[video-weakref-targets] "
                                 + describeWeakReferenceTargets(readNativeField(adapter, "o")));
                     }
@@ -613,6 +618,30 @@ public final class ChatMomentsShare {
         }
         if (sparse.size() > limit) out.append(",...");
         return out.append("]").toString();
+    }
+
+    /**
+     * Compares SparseArray strings against selected message-record identifiers.
+     * Only match booleans are emitted; no identifier values are logged.
+     */
+    private static String describeSparseArrayCorrelations(Object sparseValue, Object record) {
+        if (!(sparseValue instanceof android.util.SparseArray)) return "sparse-unavailable";
+        if (record == null) return "record-null";
+        android.util.SparseArray<?> sparse = (android.util.SparseArray<?>) sparseValue;
+        String[] fields = {"field_imgPath", "field_content", "field_reserved"};
+        StringBuilder out = new StringBuilder("size=").append(sparse.size());
+        for (String name : fields) {
+            Object candidate = readNativeField(record, name);
+            int matches = 0;
+            if (candidate instanceof String) {
+                for (int i = 0; i < sparse.size(); i++) {
+                    Object item = sparse.valueAt(i);
+                    if (candidate.equals(item)) matches++;
+                }
+            }
+            out.append(" ").append(name).append("Matches=").append(matches);
+        }
+        return out.toString();
     }
 
     /**
