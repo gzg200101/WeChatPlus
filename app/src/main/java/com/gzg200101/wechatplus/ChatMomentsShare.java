@@ -436,7 +436,11 @@ public final class ChatMomentsShare {
                             .append("|")
                             .append(describeSelectedStringStructure(messageRecord, "field_reserved"))
                             .append("|record-xml-shape=")
-                            .append(describeXmlTagStructure(messageRecord, "G"));
+                            .append(describeXmlTagStructure(messageRecord, "G"))
+                            .append("|record-r2=")
+                            .append(describeSelectedReferenceMetadata(messageRecord, "r2"))
+                            .append("|record-t2=")
+                            .append(describeSelectedReferenceMetadata(messageRecord, "t2"));
                 } catch (Throwable dataError) {
                     out.append(" childA-d=unreadable:")
                             .append(dataError.getClass().getSimpleName());
