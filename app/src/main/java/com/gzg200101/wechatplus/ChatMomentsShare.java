@@ -659,6 +659,15 @@ public final class ChatMomentsShare {
                                 + describeInstanceFieldRuntimeTypes(model, 48));
                         diagnostic("[video-model-data-runtime-fields] "
                                 + describeInstanceFieldRuntimeTypes(diagnosticModelData, 32));
+                        // Inspect the already-observed native message record (dp5.a.b)
+                        // using metadata only. Never emit message text or raw paths.
+                        Object videoMessageRecord = readNativeField(diagnosticModelData, "b");
+                        diagnostic("[video-message-record-fields] "
+                                + describeInstanceFieldRuntimeTypes(videoMessageRecord, 96));
+                        diagnostic("[video-message-record-strings] "
+                                + describeSafeStringFieldStats(videoMessageRecord));
+                        diagnostic("[video-message-record-methods] "
+                                + describeDeclaredMethodSignatures(videoMessageRecord, 64));
                         diagnostic("[video-holder-media-views] "
                                 + describeHolderMediaViewStates(holder));
                         Object modelExtras = readNativeField(model, "h");
