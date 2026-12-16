@@ -584,13 +584,13 @@ public final class ChatMomentsShare {
                         // Read only bounded runtime type metadata. Never emit raw strings,
                         // paths, URLs, message content, or invoke obfuscated WeChat methods.
                         Object model = readNativeField(tag, "a");
-                        Object modelData = readNativeField(model, "d");
+                        Object diagnosticModelData = readNativeField(model, "d");
                         diagnostic("[video-tag-runtime-fields] "
                                 + describeInstanceFieldRuntimeTypes(tag, 48));
                         diagnostic("[video-model-runtime-fields] "
                                 + describeInstanceFieldRuntimeTypes(model, 48));
                         diagnostic("[video-model-data-runtime-fields] "
-                                + describeInstanceFieldRuntimeTypes(modelData, 32));
+                                + describeInstanceFieldRuntimeTypes(diagnosticModelData, 32));
                         diagnostic("[video-holder-media-views] "
                                 + describeHolderMediaViewStates(holder));
                         Object modelExtras = readNativeField(model, "h");
