@@ -1876,15 +1876,10 @@ public final class ChatMomentsShare {
                     // Share through a narrow, read-only ContentProvider URI.
                     // A file:// URI cannot carry a cross-app read grant on modern Android.
                     Context context = root.getContext();
-                    Uri videoUri = Uri.parse("content://" + context.getPackageName()
-                            + ".video-share/selected-video.mp4");
-                    try (android.os.ParcelFileDescriptor check =
-                                 context.getContentResolver().openFileDescriptor(videoUri, "r")) {
-                        if (check == null || check.getStatSize() != extracted.length()) {
-                            throw new java.io.IOException("provider read verification failed");
-                        }
-                        diagnostic("[video-share] provider read verified bytes=" + check.getStatSize());
-                    }
+                    // This is the module app's provider authority, not WeChat's package name.
+                    Uri videoUri = Uri.parse(
+                            "content://com.gzg200101.wechatplus.dev.video-share/selected-video.mp4");
+                    diagnostic("[video-share] provider URI prepared bytes=" + extracted.length());
                     videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
                     videoIntent.setClipData(ClipData.newUri(
                             context.getContentResolver(), "video", videoUri));
