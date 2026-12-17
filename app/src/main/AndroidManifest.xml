@@ -4,6 +4,7 @@
         <package android:name="com.tencent.mm" />
         <package android:name="${applicationId}" />
         <provider android:authorities="${applicationId}.records" />
+        <provider android:authorities="${applicationId}.video-share" />
     </queries>
     <application
         android:name=".WeChatPlusApp"
@@ -17,7 +18,7 @@
         <provider
             android:name=".VideoShareProvider"
             android:authorities="${applicationId}.video-share"
-            android:exported="false"
+            android:exported="true"
             android:grantUriPermissions="true" />
         <service
             android:name=".CompanionBridgeService"
