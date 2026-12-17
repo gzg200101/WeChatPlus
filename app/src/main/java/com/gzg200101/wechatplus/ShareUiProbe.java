@@ -75,11 +75,17 @@ public final class ShareUiProbe {
         if (application == null) return;
         application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity activity, Bundle state) {
+                traceActivity(activity, "created", logger);
                 inspectTargetIntent(activity, "created", logger);
+            }
+
+            @Override public void onActivityStarted(Activity activity) {
+                traceActivity(activity, "started", logger);
             }
 
             @Override public void onActivityResumed(Activity activity) {
                 try {
+                    traceActivity(activity, "resumed", logger);
                     inspectTargetIntent(activity, "resumed", logger);
                     String name = activity.getClass().getName();
                     info(logger, "[ShareProbe] resumed Activity=" + name);
@@ -122,13 +128,73 @@ public final class ShareUiProbe {
                 }
             }
 
-            @Override public void onActivityStarted(Activity activity) {}
-            @Override public void onActivityPaused(Activity activity) {}
-            @Override public void onActivityStopped(Activity activity) {}
+            @Override public void onActivityPaused(Activity activity) {
+                traceActivity(activity, "paused", logger);
+            }
+            @Override public void onActivityStopped(Activity activity) {
+                traceActivity(activity, "stopped", logger);
+            }
             @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
-            @Override public void onActivityDestroyed(Activity activity) {}
+            @Override public void onActivityDestroyed(Activity activity) {
+                traceActivity(activity, "destroyed", logger);
+            }
         });
         info(logger, "[ShareProbe] read-only probe installed");
+    }
+
+    /**
+     * Broad, privacy-preserving Activity lifecycle trace. Intent values and URI paths
+     * are never logged; candidate media/editor pages include only metadata key names
+     * and value shapes so the actual picker/editor route can be identified.
+     */
+    private static void traceActivity(Activity activity, String stage, Logger logger) {
+        if (activity == null) return;
+        try {
+            String name = activity.getClass().getName();
+            StringBuilder out = new StringBuilder("[ActivityTrace] stage=")
+                    .append(stage).append(" activity=").append(name);
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("video") || lower.contains("record")
+                    || lower.contains("gallery") || lower.contains("album")
+                    || lower.contains("media") || lower.contains("editor")
+                    || lower.contains("sns") || lower.contains("picker")) {
+                android.content.Intent intent = activity.getIntent();
+                if (intent == null) {
+                    out.append(" intent=null");
+                } else {
+                    out.append(" action=").append(intent.getAction())
+                            .append(" type=").append(intent.getType())
+                            .append(" flags=0x").append(Integer.toHexString(intent.getFlags()))
+                            .append(" data=").append(describeUri(intent.getData()));
+                    java.util.Set<String> categories = intent.getCategories();
+                    out.append(" categories=").append(categories == null ? "[]" : categories);
+                    Bundle extras = intent.getExtras();
+                    java.util.ArrayList<String> shapes = new java.util.ArrayList<>();
+                    if (extras != null) {
+                        for (String key : extras.keySet()) {
+                            Object value;
+                            try { value = extras.get(key); }
+                            catch (Throwable ignored) { value = null; }
+                            shapes.add(key + ":" + describeValueShape(value));
+                        }
+                        java.util.Collections.sort(shapes);
+                    }
+                    out.append(" extras=").append(shapes);
+                    android.content.ClipData clip = intent.getClipData();
+                    out.append(" clipItems=").append(clip == null ? 0 : clip.getItemCount());
+                    if (clip != null) {
+                        for (int i = 0; i < clip.getItemCount() && i < 6; i++) {
+                            android.content.ClipData.Item item = clip.getItemAt(i);
+                            out.append(" clip[").append(i).append("]=")
+                                    .append(item == null ? "null" : describeUri(item.getUri()));
+                        }
+                    }
+                }
+            }
+            info(logger, out.toString());
+        } catch (Throwable error) {
+            warn(logger, "[ActivityTrace] inspection failed stage=" + stage, error);
+        }
     }
 
     /**
