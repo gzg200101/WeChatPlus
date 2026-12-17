@@ -2,6 +2,7 @@ package com.gzg200101.wechatplus;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -1872,8 +1873,20 @@ public final class ChatMomentsShare {
                     videoIntent.setComponent(new ComponentName("com.tencent.mm",
                             "com.tencent.mm.ui.tools.ShareToTimeLineUI"));
                     videoIntent.setType("video/mp4");
-                    Uri videoUri = Uri.fromFile(extracted);
+                    // Share through a narrow, read-only ContentProvider URI.
+                    // A file:// URI cannot carry a cross-app read grant on modern Android.
+                    Uri videoUri = Uri.parse("content://" + context.getPackageName()
+                            + ".video-share/selected-video.mp4");
+                    try (android.os.ParcelFileDescriptor check =
+                                 context.getContentResolver().openFileDescriptor(videoUri, "r")) {
+                        if (check == null || check.getStatSize() != extracted.length()) {
+                            throw new java.io.IOException("provider read verification failed");
+                        }
+                        diagnostic("[video-share] provider read verified bytes=" + check.getStatSize());
+                    }
                     videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
+                    videoIntent.setClipData(ClipData.newUri(
+                            context.getContentResolver(), "video", videoUri));
                     videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     Context context = root.getContext();
                     Context launchContext = context;
@@ -1891,7 +1904,7 @@ public final class ChatMomentsShare {
                     diagnostic("[video-share] native composer launch requested"
                             + " mime=video/mp4 bytes=" + extracted.length()
                             + " uriScheme=" + videoUri.getScheme()
-                            + " autoSubmit=false");
+                            + " readGrant=true autoSubmit=false");
                     toast(root, "已尝试打开朋友圈视频编辑页，请检查页面");
                 } catch (Throwable launchError) {
                     diagnostic("[video-share] composer launch failed kind="
