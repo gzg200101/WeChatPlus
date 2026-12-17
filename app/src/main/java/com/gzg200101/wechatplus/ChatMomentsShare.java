@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.net.Uri;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.util.TypedValue;
@@ -1860,10 +1861,42 @@ public final class ChatMomentsShare {
                     + describeMediaLocator(readNativeField(message, "field_imgPath")));
             if (selectedMessageType == 43) {
                 File extracted = extractPendingVideo(root.getContext());
-                if (extracted != null) {
-                    toast(root, "视频已提取并校验，暂存于模块私有缓存");
-                } else {
+                if (extracted == null) {
                     toast(root, "视频源已过期或提取失败，请重新播放视频后再长按分享");
+                    return;
+                }
+                try {
+                    // Diagnostic hand-off only: open WeChat's native Moments
+                    // composer with the verified local MP4. Never auto-submit.
+                    Intent videoIntent = new Intent(Intent.ACTION_SEND);
+                    videoIntent.setComponent(new ComponentName("com.tencent.mm",
+                            "com.tencent.mm.ui.tools.ShareToTimeLineUI"));
+                    videoIntent.setType("video/mp4");
+                    Uri videoUri = Uri.fromFile(extracted);
+                    videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
+                    videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Context context = root.getContext();
+                    Context launchContext = context;
+                    while (launchContext instanceof ContextWrapper
+                            && !(launchContext instanceof Activity)) {
+                        Context next = ((ContextWrapper) launchContext).getBaseContext();
+                        if (next == launchContext) break;
+                        launchContext = next;
+                    }
+                    if (launchContext instanceof Activity) {
+                        ((Activity) launchContext).startActivity(videoIntent);
+                    } else {
+                        context.startActivity(videoIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    }
+                    diagnostic("[video-share] native composer launch requested"
+                            + " mime=video/mp4 bytes=" + extracted.length()
+                            + " uriScheme=" + videoUri.getScheme()
+                            + " autoSubmit=false");
+                    toast(root, "已尝试打开朋友圈视频编辑页，请检查页面");
+                } catch (Throwable launchError) {
+                    diagnostic("[video-share] composer launch failed kind="
+                            + launchError.getClass().getSimpleName());
+                    toast(root, "视频已提取，但微信未能打开视频编辑页");
                 }
                 return;
             }
