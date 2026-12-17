@@ -273,7 +273,7 @@ public final class ShareUiProbe {
         if (value instanceof android.os.Parcelable) {
             String className = value.getClass().getName();
             if (className.endsWith(".RecordConfigProvider")) {
-                return className + describeClassSchema(value.getClass());
+                return className + describeClassSchema(value.getClass()) + describeRecordConfigValues(value);
             }
             return className;
         }
@@ -286,6 +286,46 @@ public final class ShareUiProbe {
      * Only declared member names, types and modifiers are logged; no field
      * values, paths, captions, identifiers, or media content are accessed.
      */
+    /**
+     * Runtime value shapes only; never emits field contents or media paths.
+     */
+    private static String describeRecordConfigValues(Object instance) {
+        StringBuilder out = new StringBuilder("{fieldShapes=[");
+        int count = 0;
+        Class<?> current = instance.getClass();
+        while (current != null && current != Object.class && count < 60) {
+            java.lang.reflect.Field[] fields;
+            try { fields = current.getDeclaredFields(); }
+            catch (Throwable ignored) { fields = new java.lang.reflect.Field[0]; }
+            for (java.lang.reflect.Field field : fields) {
+                if (count >= 60) break;
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                if (count > 0) out.append(',');
+                out.append(field.getName()).append('=');
+                try {
+                    field.setAccessible(true);
+                    Object v = field.get(instance);
+                    if (v == null) out.append("null");
+                    else if (v instanceof String || v instanceof CharSequence)
+                        out.append("String(length=").append(v.toString().length()).append(')');
+                    else if (v instanceof Bundle)
+                        out.append("Bundle(keys=").append(((Bundle) v).keySet()).append(')');
+                    else if (v instanceof java.util.Collection)
+                        out.append(v.getClass().getSimpleName()).append("(size=").append(((java.util.Collection<?>) v).size()).append(')');
+                    else if (v instanceof java.util.Map)
+                        out.append(v.getClass().getSimpleName()).append("(size=").append(((java.util.Map<?, ?>) v).size()).append(')');
+                    else if (v.getClass().isArray())
+                        out.append(v.getClass().getComponentType().getSimpleName()).append("[](length=").append(java.lang.reflect.Array.getLength(v)).append(')');
+                    else out.append(v.getClass().getSimpleName());
+                } catch (Throwable error) {
+                    out.append("unavailable:").append(error.getClass().getSimpleName());
+                }
+                count++;
+            }
+            current = current.getSuperclass();
+        }
+        return out.append("]}").toString();
+    }
     private static String describeClassSchema(Class<?> target) {
         if (target == null) return "";
         StringBuilder out = new StringBuilder("{schema=");
