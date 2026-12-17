@@ -46,6 +46,8 @@ public final class ShareUiProbe {
             Collections.synchronizedMap(new WeakHashMap<View, String>());
     private static final Map<View, String> ADAPTER_SIGNATURES =
             Collections.synchronizedMap(new WeakHashMap<View, String>());
+    private static final Map<Activity, String> LAST_INTENT_SIGNATURE =
+            Collections.synchronizedMap(new WeakHashMap<Activity, String>());
 
     public interface Logger {
         void log(String message);
@@ -72,8 +74,13 @@ public final class ShareUiProbe {
     public static void install(Application application, Logger logger) {
         if (application == null) return;
         application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity activity, Bundle state) {
+                inspectTargetIntent(activity, "created", logger);
+            }
+
             @Override public void onActivityResumed(Activity activity) {
                 try {
+                    inspectTargetIntent(activity, "resumed", logger);
                     String name = activity.getClass().getName();
                     info(logger, "[ShareProbe] resumed Activity=" + name);
                     String lower = name.toLowerCase(java.util.Locale.ROOT);
@@ -115,7 +122,6 @@ public final class ShareUiProbe {
                 }
             }
 
-            @Override public void onActivityCreated(Activity activity, Bundle state) {}
             @Override public void onActivityStarted(Activity activity) {}
             @Override public void onActivityPaused(Activity activity) {}
             @Override public void onActivityStopped(Activity activity) {}
@@ -123,6 +129,84 @@ public final class ShareUiProbe {
             @Override public void onActivityDestroyed(Activity activity) {}
         });
         info(logger, "[ShareProbe] read-only probe installed");
+    }
+
+    /**
+     * Development-only Intent metadata probe for the real WeChat video editor.
+     * Logs extra names and value types only; never logs captions, paths, URI paths,
+     * byte contents, media bytes, or arbitrary extra values.
+     */
+    private static void inspectTargetIntent(Activity activity, String stage, Logger logger) {
+        if (activity == null || !"com.tencent.mm.plugin.recordvideo.activity.MMRecordUI"
+                .equals(activity.getClass().getName())) return;
+        try {
+            android.content.Intent intent = activity.getIntent();
+            if (intent == null) {
+                info(logger, "[RecordIntent] stage=" + stage + " intent=null");
+                return;
+            }
+            StringBuilder out = new StringBuilder("[RecordIntent] stage=").append(stage)
+                    .append(" activity=").append(activity.getClass().getName())
+                    .append(" action=").append(intent.getAction())
+                    .append(" type=").append(intent.getType())
+                    .append(" flags=0x").append(Integer.toHexString(intent.getFlags()));
+            out.append(" data=").append(describeUri(intent.getData()));
+            java.util.Set<String> categories = intent.getCategories();
+            out.append(" categories=").append(categories == null ? "[]" : categories);
+            android.content.ClipData clip = intent.getClipData();
+            if (clip == null) {
+                out.append(" clip=null");
+            } else {
+                out.append(" clipItems=").append(clip.getItemCount());
+                for (int i = 0; i < clip.getItemCount() && i < 8; i++) {
+                    android.content.ClipData.Item item = clip.getItemAt(i);
+                    out.append(" clip[").append(i).append("]=")
+                            .append(item == null ? "null" : describeUri(item.getUri()))
+                            .append(":text=").append(item != null && item.getText() != null)
+                            .append(":intent=").append(item != null && item.getIntent() != null);
+                }
+            }
+            Bundle extras = intent.getExtras();
+            java.util.ArrayList<String> extraShape = new java.util.ArrayList<>();
+            if (extras != null) {
+                for (String key : extras.keySet()) {
+                    Object value;
+                    try { value = extras.get(key); }
+                    catch (Throwable error) { value = null; }
+                    extraShape.add(key + ":" + describeValueShape(value));
+                }
+                java.util.Collections.sort(extraShape);
+            }
+            out.append(" extras=").append(extraShape);
+            String signature = out.toString().replace("stage=created", "")
+                    .replace("stage=resumed", "");
+            String previous = LAST_INTENT_SIGNATURE.put(activity, signature);
+            if (!signature.equals(previous)) info(logger, out.toString());
+        } catch (Throwable error) {
+            warn(logger, "[RecordIntent] metadata inspection failed", error);
+        }
+    }
+
+    private static String describeUri(android.net.Uri uri) {
+        if (uri == null) return "null";
+        return "scheme=" + uri.getScheme() + ",authority=" + uri.getAuthority();
+    }
+
+    private static String describeValueShape(Object value) {
+        if (value == null) return "null";
+        if (value instanceof Bundle) {
+            Bundle nested = (Bundle) value;
+            return "Bundle(keys=" + nested.keySet() + ")";
+        }
+        if (value instanceof String || value instanceof CharSequence) {
+            return value.getClass().getSimpleName() + "(length=" + value.toString().length() + ")";
+        }
+        if (value instanceof byte[]) return "byte[](length=" + ((byte[]) value).length + ")";
+        if (value instanceof int[]) return "int[](length=" + ((int[]) value).length + ")";
+        if (value instanceof long[]) return "long[](length=" + ((long[]) value).length + ")";
+        if (value instanceof android.os.Parcelable) return value.getClass().getName();
+        if (value instanceof java.io.Serializable) return value.getClass().getName();
+        return value.getClass().getName();
     }
 
     private static void inspect(Activity activity, View decor, Logger logger) {
