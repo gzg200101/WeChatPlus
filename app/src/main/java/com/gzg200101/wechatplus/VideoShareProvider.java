@@ -21,6 +21,27 @@ public final class VideoShareProvider extends ContentProvider {
     private static final String TAG = "WeChatPlusVideoShare";
     private static final String FILE_NAME = "selected-video.mp4";
 
+    public interface Logger { void log(String message); }
+    private static volatile Logger diagnosticLogger;
+
+    public static void setLogger(Logger logger) { diagnosticLogger = logger; }
+
+    private static void diagnostic(String message) {
+        Logger logger = diagnosticLogger;
+        if (logger != null) {
+            try { logger.log(message); return; } catch (Throwable ignored) { }
+        }
+        Log.i(TAG, message);
+    }
+
+    private String callerPackages() {
+        if (getContext() == null) return "context-null";
+        String[] names = getContext().getPackageManager()
+                .getPackagesForUid(Binder.getCallingUid());
+        if (names == null) return "none";
+        return java.util.Arrays.toString(names);
+    }
+
     @Override public boolean onCreate() { return true; }
 
     private boolean isWeChatCaller() {
@@ -34,15 +55,19 @@ public final class VideoShareProvider extends ContentProvider {
         return false;
     }
 
-    private boolean isAllowed(Uri uri) {
-        return isWeChatCaller()
-                && uri != null
-                && "content".equals(uri.getScheme())
-                && getContext() != null
-                && (getContext().getPackageName() + ".video-share").equals(uri.getAuthority())
-                && uri.getPathSegments().size() == 1
-                && FILE_NAME.equals(uri.getLastPathSegment());
+    private String rejectionReason(Uri uri) {
+        if (getContext() == null) return "context-null";
+        if (!isWeChatCaller()) return "caller-not-wechat";
+        if (uri == null) return "uri-null";
+        if (!"content".equals(uri.getScheme())) return "scheme";
+        if (!(getContext().getPackageName() + ".video-share").equals(uri.getAuthority()))
+            return "authority";
+        if (uri.getPathSegments().size() != 1
+                || !FILE_NAME.equals(uri.getLastPathSegment())) return "path";
+        return null;
     }
+
+    private boolean isAllowed(Uri uri) { return rejectionReason(uri) == null; }
 
     private File selectedVideo() throws FileNotFoundException {
         File dir = new File(getContext().getCacheDir(), "wechatplus-media-test");
@@ -64,22 +89,35 @@ public final class VideoShareProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!isAllowed(uri) || !"r".equals(mode)) {
+        String reject = rejectionReason(uri);
+        diagnostic("openFile called uid=" + Binder.getCallingUid()
+                + " packages=" + callerPackages() + " mode=" + mode
+                + " allowed=" + (reject == null) + " reason=" + reject);
+        if (reject != null || !"r".equals(mode)) {
             throw new FileNotFoundException("unsupported video URI or mode");
         }
         File file = selectedVideo();
-        Log.i(TAG, "openFile granted-read request bytes=" + file.length());
+        diagnostic("openFile success bytes=" + file.length()
+                + " readable=" + file.canRead());
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override public String getType(Uri uri) {
-        return isAllowed(uri) ? "video/mp4" : null;
+        String reject = rejectionReason(uri);
+        diagnostic("getType uid=" + Binder.getCallingUid()
+                + " packages=" + callerPackages() + " allowed=" + (reject == null)
+                + " reason=" + reject);
+        return reject == null ? "video/mp4" : null;
     }
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection,
             String[] selectionArgs, String sortOrder) {
-        if (!isAllowed(uri)) return null;
+        String reject = rejectionReason(uri);
+        diagnostic("query uid=" + Binder.getCallingUid()
+                + " packages=" + callerPackages() + " allowed=" + (reject == null)
+                + " reason=" + reject);
+        if (reject != null) return null;
         try {
             File file = selectedVideo();
             String[] columns = projection == null
@@ -94,7 +132,7 @@ public final class VideoShareProvider extends ContentProvider {
             cursor.addRow(row);
             return cursor;
         } catch (FileNotFoundException error) {
-            Log.w(TAG, "query unavailable");
+            diagnostic("query unavailable kind=FileNotFoundException");
             return null;
         }
     }
