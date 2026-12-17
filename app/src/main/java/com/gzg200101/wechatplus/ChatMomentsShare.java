@@ -1896,15 +1896,12 @@ public final class ChatMomentsShare {
                     videoIntent.setComponent(new ComponentName("com.tencent.mm",
                             "com.tencent.mm.ui.tools.ShareToTimeLineUI"));
                     videoIntent.setType("video/mp4");
-                    // Share through a narrow, read-only ContentProvider URI.
-                    // A file:// URI cannot carry a cross-app read grant on modern Android.
-                    Context context = root.getContext();
-                    // This is the module app's provider authority, not WeChat's package name.
-                    Uri videoUri = Uri.parse(
-                            "content://com.gzg200101.wechatplus.dev.video-share/selected-video.mp4");
-                    diagnostic("[video-share] provider URI prepared bytes=" + extracted.length());
+                    // Restore the previously tested same-package handoff.
+                    // The extracted file lives in WeChat's own cache because this
+                    // hook runs with WeChat's Context; the module provider has a
+                    // different private cache and cannot serve this file directly.
+                    Uri videoUri = Uri.fromFile(extracted);
                     videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
-                    videoIntent.setClipData(ClipData.newRawUri("video", videoUri));
                     videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     Context launchContext = context;
                     while (launchContext instanceof ContextWrapper
