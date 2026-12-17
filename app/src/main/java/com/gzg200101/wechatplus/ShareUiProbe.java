@@ -317,6 +317,7 @@ public final class ShareUiProbe {
                     else if (v.getClass().isArray())
                         out.append(v.getClass().getComponentType().getSimpleName()).append("[](length=").append(java.lang.reflect.Array.getLength(v)).append(')');
                     else out.append(v.getClass().getSimpleName());
+                    out.append(describeNestedValueStructure(v));
                 } catch (Throwable error) {
                     out.append("unavailable:").append(error.getClass().getSimpleName());
                 }
@@ -326,6 +327,100 @@ public final class ShareUiProbe {
         }
         return out.append("]}").toString();
     }
+    /**
+     * Bounded, content-blind inspection of nested config values. Only runtime
+     * class names, declared field signatures, and collection element type shapes
+     * are emitted; String contents, map keys, paths, IDs and media data are omitted.
+     */
+    private static String describeNestedValueStructure(Object value) {
+        if (value == null || value instanceof String || value instanceof CharSequence
+                || value instanceof Number || value instanceof Boolean || value instanceof Character) return "";
+        StringBuilder out = new StringBuilder("{shape=");
+        try {
+            if (value instanceof Bundle) {
+                Bundle bundle = (Bundle) value;
+                out.append("BundleValues[");
+                int n = 0;
+                for (String key : bundle.keySet()) {
+                    if (n >= 12) break;
+                    if (n > 0) out.append(',');
+                    Object item;
+                    try { item = bundle.get(key); } catch (Throwable ignored) { item = null; }
+                    out.append(key).append('=').append(runtimeTypeShape(item));
+                    n++;
+                }
+                return out.append("]}").toString();
+            }
+            if (value instanceof Map) {
+                Map<?, ?> map = (Map<?, ?>) value;
+                out.append("MapEntries[");
+                int n = 0;
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (n >= 6) break;
+                    if (n > 0) out.append(',');
+                    out.append("key:").append(runtimeTypeShape(entry.getKey()))
+                            .append(",value:").append(runtimeTypeShape(entry.getValue()));
+                    n++;
+                }
+                return out.append("]}").toString();
+            }
+            if (value instanceof java.util.Collection) {
+                java.util.Collection<?> collection = (java.util.Collection<?>) value;
+                out.append("CollectionItems[");
+                int n = 0;
+                for (Object item : collection) {
+                    if (n >= 6) break;
+                    if (n > 0) out.append(',');
+                    out.append(runtimeTypeShape(item));
+                    n++;
+                }
+                return out.append("]}").toString();
+            }
+            Class<?> type = value.getClass();
+            if (type.isArray()) {
+                out.append("ArrayItems[");
+                int limit = Math.min(java.lang.reflect.Array.getLength(value), 6);
+                for (int i = 0; i < limit; i++) {
+                    if (i > 0) out.append(',');
+                    out.append(runtimeTypeShape(java.lang.reflect.Array.get(value, i)));
+                }
+                return out.append("]}").toString();
+            }
+            out.append(type.getSimpleName()).append("Fields[");
+            int count = 0;
+            Class<?> current = type;
+            while (current != null && current != Object.class && count < 24) {
+                java.lang.reflect.Field[] fields;
+                try { fields = current.getDeclaredFields(); }
+                catch (Throwable ignored) { fields = new java.lang.reflect.Field[0]; }
+                for (java.lang.reflect.Field field : fields) {
+                    if (count >= 24) break;
+                    if (Modifier.isStatic(field.getModifiers())) continue;
+                    if (count > 0) out.append(',');
+                    out.append(field.getType().getSimpleName()).append(' ').append(field.getName());
+                    count++;
+                }
+                current = current.getSuperclass();
+            }
+            return out.append("]}").toString();
+        } catch (Throwable error) {
+            return "{shapeUnavailable:" + error.getClass().getSimpleName() + "}";
+        }
+    }
+
+    private static String runtimeTypeShape(Object value) {
+        if (value == null) return "null";
+        if (value instanceof String || value instanceof CharSequence)
+            return "String(length=" + value.toString().length() + ")";
+        if (value instanceof Number || value instanceof Boolean || value instanceof Character)
+            return value.getClass().getSimpleName();
+        if (value instanceof Bundle) return "Bundle";
+        if (value instanceof Map) return value.getClass().getSimpleName() + "(size=" + ((Map<?, ?>) value).size() + ")";
+        if (value instanceof java.util.Collection)
+            return value.getClass().getSimpleName() + "(size=" + ((java.util.Collection<?>) value).size() + ")";
+        return value.getClass().getName();
+    }
+
     private static String describeClassSchema(Class<?> target) {
         if (target == null) return "";
         StringBuilder out = new StringBuilder("{schema=");
