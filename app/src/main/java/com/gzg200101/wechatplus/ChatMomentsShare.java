@@ -1881,8 +1881,7 @@ public final class ChatMomentsShare {
                             "content://com.gzg200101.wechatplus.dev.video-share/selected-video.mp4");
                     diagnostic("[video-share] provider URI prepared bytes=" + extracted.length());
                     videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
-                    videoIntent.setClipData(ClipData.newUri(
-                            context.getContentResolver(), "video", videoUri));
+                    videoIntent.setClipData(ClipData.newRawUri("video", videoUri));
                     videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     Context launchContext = context;
                     while (launchContext instanceof ContextWrapper
