@@ -59,27 +59,41 @@ public final class ChatMomentsShare {
     // during playback; extraction happens only inside shareSelected().
     private static FileDescriptor pendingVideoFd;
     private static long pendingVideoSize;
+    private static long pendingVideoOffset;
     private static long pendingVideoAt;
     private static File pendingVideoCopy;
 
-    public static synchronized void captureVideoSource(FileDescriptor source) {
+    public static synchronized void captureVideoSource(
+            FileDescriptor source, long sourceOffset, long requestedLength) {
         if (source == null || !source.valid()) return;
         FileDescriptor duplicate = null;
         try {
             StructStat stat = Os.fstat(source);
             if ((stat.st_mode & 0170000) != 0100000
-                    || stat.st_size <= 0 || stat.st_size > 64L * 1024L * 1024L) return;
+                    || stat.st_size <= 0L || sourceOffset < 0L
+                    || sourceOffset > stat.st_size) return;
+            long available = stat.st_size - sourceOffset;
+            long length = requestedLength > 0L ? requestedLength : available;
+            if (length <= 0L || length > available
+                    || length > 64L * 1024L * 1024L) {
+                diagnostic("[video-extract] source range rejected regular=true"
+                        + " offset=" + sourceOffset + " requestedLength=" + requestedLength
+                        + " available=" + available);
+                return;
+            }
             duplicate = Os.dup(source);
             FileDescriptor old = pendingVideoFd;
             pendingVideoFd = duplicate;
-            pendingVideoSize = stat.st_size;
+            pendingVideoSize = length;
+            pendingVideoOffset = sourceOffset;
             pendingVideoAt = SystemClock.uptimeMillis();
             duplicate = null;
             if (old != null && old.valid()) {
                 try { Os.close(old); } catch (Throwable ignored) { }
             }
-            diagnostic("[video-extract] source retained kind=regular size="
-                    + pendingVideoSize + " bytes; copy deferred until explicit share click");
+            diagnostic("[video-extract] source retained kind=regular offset="
+                    + pendingVideoOffset + " size=" + pendingVideoSize
+                    + " bytes; copy deferred until explicit share click");
         } catch (Throwable error) {
             diagnostic("[video-extract] retain failed kind="
                     + error.getClass().getSimpleName());
@@ -93,6 +107,7 @@ public final class ChatMomentsShare {
     private static synchronized File extractPendingVideo(Context context) {
         FileDescriptor source = pendingVideoFd;
         long size = pendingVideoSize;
+        long sourceOffset = pendingVideoOffset;
         long age = pendingVideoAt == 0L ? -1L
                 : SystemClock.uptimeMillis() - pendingVideoAt;
         if (source == null || !source.valid() || size <= 0
@@ -112,7 +127,7 @@ public final class ChatMomentsShare {
                 long offset = 0L;
                 while (offset < size) {
                     int wanted = (int) Math.min(buffer.length, size - offset);
-                    int read = Os.pread(source, buffer, 0, wanted, offset);
+                    int read = Os.pread(source, buffer, 0, wanted, sourceOffset + offset);
                     if (read <= 0) throw new java.io.IOException("short read");
                     stream.write(buffer, 0, read);
                     offset += read;
