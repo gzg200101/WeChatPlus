@@ -1911,19 +1911,32 @@ public final class ChatMomentsShare {
                         if (next == launchContext) break;
                         launchContext = next;
                     }
+                    android.content.ComponentName resolved = videoIntent.resolveActivity(
+                            context.getPackageManager());
+                    diagnostic("[video-share] launch preflight"
+                            + " context=" + context.getClass().getName()
+                            + " launchContext=" + launchContext.getClass().getName()
+                            + " isActivity=" + (launchContext instanceof Activity)
+                            + " resolved=" + (resolved == null ? "null" : resolved.flattenToShortString())
+                            + " mime=video/mp4 bytes=" + extracted.length()
+                            + " uriScheme=" + videoUri.getScheme());
+                    diagnostic("[video-share] startActivity begin");
                     if (launchContext instanceof Activity) {
                         ((Activity) launchContext).startActivity(videoIntent);
                     } else {
                         context.startActivity(videoIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     }
-                    diagnostic("[video-share] native composer launch requested"
-                            + " mime=video/mp4 bytes=" + extracted.length()
-                            + " uriScheme=" + videoUri.getScheme()
-                            + " readGrant=true autoSubmit=false");
+                    diagnostic("[video-share] startActivity returned"
+                            + " autoSubmit=false readGrant=true");
                     toast(root, "已尝试打开朋友圈视频编辑页，请检查页面");
                 } catch (Throwable launchError) {
                     diagnostic("[video-share] composer launch failed kind="
-                            + launchError.getClass().getSimpleName());
+                            + launchError.getClass().getName()
+                            + " message=" + String.valueOf(launchError.getMessage()));
+                    for (StackTraceElement frame : launchError.getStackTrace()) {
+                        diagnostic("[video-share] launch stack " + frame.toString());
+                        if (frame.getClassName().startsWith("com.tencent.mm")) break;
+                    }
                     toast(root, "视频已提取，但微信未能打开视频编辑页");
                 }
                 return;
