@@ -679,8 +679,25 @@ public final class WeChatAntiRecall extends XposedModule {
                                             Object sourceArg = chain.getArg(i);
                                             if (sourceArg instanceof java.io.FileDescriptor) {
                                                 try {
+                                                    long sourceOffset = 0L;
+                                                    long sourceLength = -1L;
+                                                    if (i + 2 < params.length
+                                                            && (params[i + 1] == long.class
+                                                                || params[i + 1] == Long.class)
+                                                            && (params[i + 2] == long.class
+                                                                || params[i + 2] == Long.class)) {
+                                                        Object offsetArg = chain.getArg(i + 1);
+                                                        Object lengthArg = chain.getArg(i + 2);
+                                                        if (offsetArg instanceof Long) {
+                                                            sourceOffset = ((Long) offsetArg).longValue();
+                                                        }
+                                                        if (lengthArg instanceof Long) {
+                                                            sourceLength = ((Long) lengthArg).longValue();
+                                                        }
+                                                    }
                                                     ChatMomentsShare.captureVideoSource(
-                                                            (java.io.FileDescriptor) sourceArg);
+                                                            (java.io.FileDescriptor) sourceArg,
+                                                            sourceOffset, sourceLength);
                                                 } catch (Throwable captureError) {
                                                     info("[ChatMomentsShare] [video-extract] capture dispatch failed kind="
                                                             + captureError.getClass().getSimpleName());
