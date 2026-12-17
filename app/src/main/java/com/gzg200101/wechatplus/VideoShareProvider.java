@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.Binder;
 import android.provider.OpenableColumns;
 import android.util.Log;
 
@@ -22,8 +23,20 @@ public final class VideoShareProvider extends ContentProvider {
 
     @Override public boolean onCreate() { return true; }
 
+    private boolean isWeChatCaller() {
+        if (getContext() == null) return false;
+        String[] packages = getContext().getPackageManager()
+                .getPackagesForUid(Binder.getCallingUid());
+        if (packages == null) return false;
+        for (String name : packages) {
+            if ("com.tencent.mm".equals(name)) return true;
+        }
+        return false;
+    }
+
     private boolean isAllowed(Uri uri) {
-        return uri != null
+        return isWeChatCaller()
+                && uri != null
                 && "content".equals(uri.getScheme())
                 && getContext() != null
                 && (getContext().getPackageName() + ".video-share").equals(uri.getAuthority())
