@@ -619,6 +619,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                         details.append(params[i].getSimpleName()).append("=");
                                         if (arg == null) {
                                             details.append("null");
+                                        } else if (arg instanceof java.io.FileDescriptor) {
+                                            java.io.FileDescriptor fd = (java.io.FileDescriptor) arg;
+                                            details.append("FileDescriptor(valid=")
+                                                    .append(fd.valid()).append(")");
+                                        } else if (arg instanceof Long) {
+                                            details.append("Long(value=").append(arg).append(")");
                                         } else {
                                             details.append(arg.getClass().getSimpleName());
                                             if (arg instanceof String) {
