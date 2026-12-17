@@ -360,6 +360,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean windowLifecycleProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean chatMomentsShareHooksInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean videoDataSourceProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean bubbleBindProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
@@ -579,6 +580,67 @@ public final class WeChatAntiRecall extends XposedModule {
         if (hooks == 0) chatMomentsShare3204ProbeInstalled.set(false);
     }
 
+    /**
+     * Narrow diagnostic for Android's video data-source entry points.
+     * Only video-looking local file inputs are reported; the path/URI and content
+     * are never logged or retained. The original framework call always proceeds.
+     */
+    private void installVideoDataSourceProbe() {
+        if (!videoDataSourceProbeInstalled.compareAndSet(false, true)) return;
+        String[] targets = {"android.media.MediaExtractor", "android.media.MediaPlayer"};
+        int installed = 0;
+        for (String className : targets) {
+            try {
+                Class<?> type = Class.forName(className, false, null);
+                for (Method method : type.getDeclaredMethods()) {
+                    Class<?>[] params = method.getParameterTypes();
+                    if (!"setDataSource".equals(method.getName())
+                            || params.length == 0 || params[0] != String.class
+                            || method.getReturnType() != void.class) continue;
+                    method.setAccessible(true);
+                    final String api = className.substring(className.lastIndexOf('.') + 1)
+                            + ".setDataSource";
+                    hook(method)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.video.datasource."
+                                    + api.replace('.', '_') + "." + params.length)
+                            .intercept(chain -> {
+                                Object arg = chain.getArg(0);
+                                if (arg instanceof String) {
+                                    String source = (String) arg;
+                                    String lower = source.toLowerCase(java.util.Locale.ROOT);
+                                    String extension = videoExtension(lower);
+                                    if (extension != null) {
+                                        java.io.File file = new java.io.File(source);
+                                        boolean exists = file.isFile();
+                                        long bytes = exists ? file.length() : -1L;
+                                        info("[ChatMomentsShare] [video-datasource] api="
+                                                + api + " extension=" + extension
+                                                + " inputLength=" + source.length()
+                                                + " exists=" + exists + " bytes=" + bytes);
+                                    }
+                                }
+                                return chain.proceed();
+                            });
+                    installed++;
+                }
+            } catch (Throwable error) {
+                info("[ChatMomentsShare] [video-datasource] hook unavailable class="
+                        + className.substring(className.lastIndexOf('.') + 1)
+                        + " kind=" + error.getClass().getSimpleName());
+            }
+        }
+        info("[ChatMomentsShare] [video-datasource] hooks installed=" + installed);
+    }
+
+    private static String videoExtension(String value) {
+        String[] extensions = {".mp4", ".m4v", ".3gp", ".mov", ".webm", ".mkv"};
+        for (String extension : extensions) {
+            if (value.endsWith(extension)) return extension;
+        }
+        return null;
+    }
+
     private void installChatMomentsShareHooks(long versionCode) {
         if (versionCode != 3202L && versionCode != 3204L) {
             info("[ChatMomentsShare] skipped: unsupported versionCode=" + versionCode);
@@ -590,6 +652,7 @@ public final class WeChatAntiRecall extends XposedModule {
         try {
             ChatMomentsShare.setLogger(message -> info("[ChatMomentsShare] " + message));
             info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
+            installVideoDataSourceProbe();
             installBubbleBindProbe(hostClassLoader);
 
             // WeChat's custom chat list may dispatch long-press gestures without
