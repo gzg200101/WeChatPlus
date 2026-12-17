@@ -581,9 +581,9 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     /**
-     * Narrow diagnostic for Android's video data-source entry points.
-     * Only video-looking local file inputs are reported; the path/URI and content
-     * are never logged or retained. The original framework call always proceeds.
+     * Narrow diagnostic for Android media data-source entry points.
+     * Logs overload and argument types plus URI scheme/extension only; never logs
+     * a path, URI, header, media payload, or message content. Calls always proceed.
      */
     private void installVideoDataSourceProbe() {
         if (!videoDataSourceProbeInstalled.compareAndSet(false, true)) return;
@@ -593,32 +593,66 @@ public final class WeChatAntiRecall extends XposedModule {
             try {
                 Class<?> type = Class.forName(className, false, null);
                 for (Method method : type.getDeclaredMethods()) {
-                    Class<?>[] params = method.getParameterTypes();
                     if (!"setDataSource".equals(method.getName())
-                            || params.length == 0 || params[0] != String.class
                             || method.getReturnType() != void.class) continue;
-                    method.setAccessible(true);
+                    Class<?>[] params = method.getParameterTypes();
+                    StringBuilder signature = new StringBuilder();
+                    for (int i = 0; i < params.length; i++) {
+                        if (i > 0) signature.append(",");
+                        signature.append(params[i].getSimpleName());
+                    }
                     final String api = className.substring(className.lastIndexOf('.') + 1)
-                            + ".setDataSource";
+                            + ".setDataSource(" + signature + ")";
+                    method.setAccessible(true);
                     hook(method)
                             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                             .setId("wechatplus.video.datasource."
-                                    + api.replace('.', '_') + "." + params.length)
+                                    + className.substring(className.lastIndexOf('.') + 1)
+                                    + "." + method.getName() + "." + params.length
+                                    + "." + Integer.toHexString(signature.toString().hashCode()))
                             .intercept(chain -> {
-                                Object arg = chain.getArg(0);
-                                if (arg instanceof String) {
-                                    String source = (String) arg;
-                                    String lower = source.toLowerCase(java.util.Locale.ROOT);
-                                    String extension = videoExtension(lower);
-                                    if (extension != null) {
-                                        java.io.File file = new java.io.File(source);
-                                        boolean exists = file.isFile();
-                                        long bytes = exists ? file.length() : -1L;
-                                        info("[ChatMomentsShare] [video-datasource] api="
-                                                + api + " extension=" + extension
-                                                + " inputLength=" + source.length()
-                                                + " exists=" + exists + " bytes=" + bytes);
+                                try {
+                                    StringBuilder details = new StringBuilder();
+                                    for (int i = 0; i < params.length; i++) {
+                                        if (i > 0) details.append(",");
+                                        Object arg = chain.getArg(i);
+                                        details.append(params[i].getSimpleName()).append("=");
+                                        if (arg == null) {
+                                            details.append("null");
+                                        } else {
+                                            details.append(arg.getClass().getSimpleName());
+                                            if (arg instanceof String) {
+                                                String value = (String) arg;
+                                                android.net.Uri uri = android.net.Uri.parse(value);
+                                                String scheme = uri.getScheme();
+                                                String extension = videoExtension(
+                                                        value.toLowerCase(java.util.Locale.ROOT));
+                                                details.append("(len=").append(value.length())
+                                                        .append(",scheme=")
+                                                        .append(scheme == null ? "none" : scheme)
+                                                        .append(",videoExt=")
+                                                        .append(extension == null ? "none" : extension)
+                                                        .append(")");
+                                            } else if (arg instanceof android.net.Uri) {
+                                                android.net.Uri uri = (android.net.Uri) arg;
+                                                String segment = uri.getLastPathSegment();
+                                                String extension = segment == null ? null
+                                                        : videoExtension(segment.toLowerCase(
+                                                                java.util.Locale.ROOT));
+                                                String scheme = uri.getScheme();
+                                                details.append("(scheme=")
+                                                        .append(scheme == null ? "none" : scheme)
+                                                        .append(",videoExt=")
+                                                        .append(extension == null ? "none" : extension)
+                                                        .append(")");
+                                            }
+                                        }
                                     }
+                                    info("[ChatMomentsShare] [video-datasource] api=" + api
+                                            + " args=" + details);
+                                } catch (Throwable probeError) {
+                                    info("[ChatMomentsShare] [video-datasource] probe-error="
+                                            + probeError.getClass().getSimpleName());
                                 }
                                 return chain.proceed();
                             });
