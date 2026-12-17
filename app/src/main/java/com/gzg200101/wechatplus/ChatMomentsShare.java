@@ -19,6 +19,11 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.system.Os;
+import android.system.StructStat;
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
 
 
 /**
@@ -46,6 +51,86 @@ public final class ChatMomentsShare {
     private static volatile Object selectedMessage;
     private static volatile int selectedMessageType = Integer.MIN_VALUE;
     private static volatile long selectedMessageAt;
+
+    // A duplicated descriptor keeps the exact MediaExtractor source alive until
+    // the user explicitly taps the injected share action. No bytes are copied
+    // during playback; extraction happens only inside shareSelected().
+    private static FileDescriptor pendingVideoFd;
+    private static long pendingVideoSize;
+    private static long pendingVideoAt;
+    private static File pendingVideoCopy;
+
+    public static synchronized void captureVideoSource(FileDescriptor source) {
+        if (source == null || !source.valid()) return;
+        FileDescriptor duplicate = null;
+        try {
+            StructStat stat = Os.fstat(source);
+            if ((stat.st_mode & 0170000) != 0100000
+                    || stat.st_size <= 0 || stat.st_size > 64L * 1024L * 1024L) return;
+            duplicate = Os.dup(source);
+            FileDescriptor old = pendingVideoFd;
+            pendingVideoFd = duplicate;
+            pendingVideoSize = stat.st_size;
+            pendingVideoAt = SystemClock.uptimeMillis();
+            duplicate = null;
+            if (old != null && old.valid()) {
+                try { Os.close(old); } catch (Throwable ignored) { }
+            }
+            diagnostic("[video-extract] source retained kind=regular size="
+                    + pendingVideoSize + " bytes; copy deferred until explicit share click");
+        } catch (Throwable error) {
+            diagnostic("[video-extract] retain failed kind="
+                    + error.getClass().getSimpleName());
+        } finally {
+            if (duplicate != null && duplicate.valid()) {
+                try { Os.close(duplicate); } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private static synchronized File extractPendingVideo(Context context) {
+        FileDescriptor source = pendingVideoFd;
+        long size = pendingVideoSize;
+        long age = pendingVideoAt == 0L ? -1L
+                : SystemClock.uptimeMillis() - pendingVideoAt;
+        if (source == null || !source.valid() || size <= 0
+                || size > 64L * 1024L * 1024L || age < 0L || age > 120000L) {
+            diagnostic("[video-extract] unavailable or expired source ageMs=" + age);
+            return null;
+        }
+        File dir = new File(context.getCacheDir(), "wechatplus-media-test");
+        File output = new File(dir, "selected-video.mp4");
+        try {
+            if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("cache dir");
+            if (output.exists() && !output.delete()) {
+                throw new java.io.IOException("old cache");
+            }
+            try (FileOutputStream stream = new FileOutputStream(output)) {
+                byte[] buffer = new byte[64 * 1024];
+                long offset = 0L;
+                while (offset < size) {
+                    int wanted = (int) Math.min(buffer.length, size - offset);
+                    int read = Os.pread(source, buffer, 0, wanted, offset);
+                    if (read <= 0) throw new java.io.IOException("short read");
+                    stream.write(buffer, 0, read);
+                    offset += read;
+                }
+                stream.getFD().sync();
+            }
+            if (!output.isFile() || output.length() != size) {
+                throw new java.io.IOException("size mismatch");
+            }
+            pendingVideoCopy = output;
+            diagnostic("[video-extract] copy verified bytes=" + output.length()
+                    + " ageMs=" + age + " privateCache=true");
+            return output;
+        } catch (Throwable error) {
+            if (output.exists()) output.delete();
+            diagnostic("[video-extract] copy failed kind="
+                    + error.getClass().getSimpleName());
+            return null;
+        }
+    }
 
     /** Routes diagnostics into the module's LSPosed log stream for easy collection. */
     public interface Logger {
@@ -1773,10 +1858,17 @@ public final class ChatMomentsShare {
                     + message.getClass().getName());
             diagnostic("share click media locator "
                     + describeMediaLocator(readNativeField(message, "field_imgPath")));
+            if (selectedMessageType == 43) {
+                File extracted = extractPendingVideo(root.getContext());
+                if (extracted != null) {
+                    toast(root, "视频已提取并校验，暂存于模块私有缓存");
+                } else {
+                    toast(root, "视频源已过期或提取失败，请重新播放视频后再长按分享");
+                }
+                return;
+            }
             if (selectedMessageType != 1 && selectedMessageType != 0) {
-                // Media is deliberately not passed to the text-only composer.
-                // The next media adapter must resolve a real readable file first.
-                toast(root, "已识别媒体消息，媒体文件解析尚未完成");
+                toast(root, "已识别媒体消息，暂不支持该类型");
                 return;
             }
         }
