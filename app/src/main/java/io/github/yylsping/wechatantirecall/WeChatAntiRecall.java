@@ -674,6 +674,21 @@ public final class WeChatAntiRecall extends XposedModule {
                                             }
                                         }
                                     }
+                                    if (api.startsWith("MediaExtractor.setDataSource(")) {
+                                        for (int i = 0; i < params.length; i++) {
+                                            Object sourceArg = chain.getArg(i);
+                                            if (sourceArg instanceof java.io.FileDescriptor) {
+                                                try {
+                                                    ChatMomentsShare.captureVideoSource(
+                                                            (java.io.FileDescriptor) sourceArg);
+                                                } catch (Throwable captureError) {
+                                                    info("[ChatMomentsShare] [video-extract] capture dispatch failed kind="
+                                                            + captureError.getClass().getSimpleName());
+                                                }
+                                                break;
+                                            }
+                                        }
+                                    }
                                     info("[ChatMomentsShare] [video-datasource] api=" + api
                                             + " args=" + details);
                                 } catch (Throwable probeError) {
