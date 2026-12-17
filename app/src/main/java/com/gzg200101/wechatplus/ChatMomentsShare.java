@@ -1875,6 +1875,7 @@ public final class ChatMomentsShare {
                     videoIntent.setType("video/mp4");
                     // Share through a narrow, read-only ContentProvider URI.
                     // A file:// URI cannot carry a cross-app read grant on modern Android.
+                    Context context = root.getContext();
                     Uri videoUri = Uri.parse("content://" + context.getPackageName()
                             + ".video-share/selected-video.mp4");
                     try (android.os.ParcelFileDescriptor check =
@@ -1888,7 +1889,6 @@ public final class ChatMomentsShare {
                     videoIntent.setClipData(ClipData.newUri(
                             context.getContentResolver(), "video", videoUri));
                     videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    Context context = root.getContext();
                     Context launchContext = context;
                     while (launchContext instanceof ContextWrapper
                             && !(launchContext instanceof Activity)) {
