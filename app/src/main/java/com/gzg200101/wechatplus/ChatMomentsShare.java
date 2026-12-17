@@ -162,6 +162,11 @@ public final class ChatMomentsShare {
                                 + describeInstanceFieldRuntimeTypes(mediaPipeline, 48));
                         diagnostic("[video-media-pipeline-methods] "
                                 + describeDeclaredMethodSignatures(mediaPipeline, 48));
+                        // e is currently null, so inspect its declared class metadata
+                        // without constructing it or invoking any of its methods.
+                        diagnostic("[video-media-pipeline-type] "
+                                + describeDeclaredTypeSignatures(
+                                        videoView.getClass().getClassLoader(), "ob6.p", 48, 48));
                         diagnostic("[video-state-fields] "
                                 + describeInstanceFieldRuntimeTypes(videoState, 48));
                         diagnostic("[video-state-methods] "
@@ -801,6 +806,65 @@ public final class ChatMomentsShare {
         }
         if (count >= maxMethods) out.append(";...");
         return out.append("]").toString();
+    }
+
+    /**
+     * Inspects a known declared type even when its field currently has no instance.
+     * Emits only class hierarchy, field type names, and bounded method signatures.
+     * Does not initialize the class, construct objects, invoke methods, or read values.
+     */
+    private static String describeDeclaredTypeSignatures(
+            ClassLoader loader, String className, int maxFields, int maxMethods) {
+        if (loader == null || className == null) return "type-unavailable";
+        try {
+            Class<?> root = Class.forName(className, false, loader);
+            StringBuilder out = new StringBuilder(root.getName())
+                    .append("{super=")
+                    .append(root.getSuperclass() == null ? "null"
+                            : root.getSuperclass().getName())
+                    .append(",interfaces=");
+            Class<?>[] interfaces = root.getInterfaces();
+            for (int i = 0; i < interfaces.length && i < 12; i++) {
+                if (i > 0) out.append("|");
+                out.append(interfaces[i].getName());
+            }
+            out.append(",fields=");
+            int fieldCount = 0;
+            for (Class<?> type = root; type != null && type != Object.class
+                    && fieldCount < maxFields; type = type.getSuperclass()) {
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                    if (fieldCount >= maxFields) break;
+                    if (fieldCount++ > 0) out.append(";");
+                    out.append(type.getSimpleName()).append(".")
+                            .append(field.getName()).append(":")
+                            .append(field.getType().getName());
+                }
+            }
+            if (fieldCount >= maxFields) out.append(";...");
+            out.append(",methods=");
+            int methodCount = 0;
+            for (Class<?> type = root; type != null && type != Object.class
+                    && methodCount < maxMethods; type = type.getSuperclass()) {
+                for (java.lang.reflect.Method method : type.getDeclaredMethods()) {
+                    if (method.isSynthetic() || method.isBridge()) continue;
+                    if (methodCount >= maxMethods) break;
+                    if (methodCount++ > 0) out.append(";");
+                    out.append(type.getSimpleName()).append(".")
+                            .append(method.getName()).append("(");
+                    Class<?>[] parameters = method.getParameterTypes();
+                    for (int i = 0; i < parameters.length; i++) {
+                        if (i > 0) out.append(",");
+                        out.append(parameters[i].getName());
+                    }
+                    out.append("):").append(method.getReturnType().getName());
+                }
+            }
+            if (methodCount >= maxMethods) out.append(";...");
+            return out.append("}").toString();
+        } catch (Throwable error) {
+            return className + "=unavailable:" + error.getClass().getSimpleName();
+        }
     }
 
     /**
