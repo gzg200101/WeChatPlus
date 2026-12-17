@@ -270,9 +270,68 @@ public final class ShareUiProbe {
         if (value instanceof byte[]) return "byte[](length=" + ((byte[]) value).length + ")";
         if (value instanceof int[]) return "int[](length=" + ((int[]) value).length + ")";
         if (value instanceof long[]) return "long[](length=" + ((long[]) value).length + ")";
-        if (value instanceof android.os.Parcelable) return value.getClass().getName();
+        if (value instanceof android.os.Parcelable) {
+            String className = value.getClass().getName();
+            if (className.endsWith(".RecordConfigProvider")) {
+                return className + describeClassSchema(value.getClass());
+            }
+            return className;
+        }
         if (value instanceof java.io.Serializable) return value.getClass().getName();
         return value.getClass().getName();
+    }
+
+    /**
+     * Read-only schema inspection for WeChat's RecordConfigProvider.
+     * Only declared member names, types and modifiers are logged; no field
+     * values, paths, captions, identifiers, or media content are accessed.
+     */
+    private static String describeClassSchema(Class<?> target) {
+        if (target == null) return "";
+        StringBuilder out = new StringBuilder("{schema=");
+        int fieldCount = 0;
+        int methodCount = 0;
+        Class<?> current = target;
+        while (current != null && current != Object.class && fieldCount < 60) {
+            if (fieldCount > 0) out.append(';');
+            out.append(current.getSimpleName()).append("[");
+            java.lang.reflect.Field[] fields;
+            try { fields = current.getDeclaredFields(); }
+            catch (Throwable ignored) { fields = new java.lang.reflect.Field[0]; }
+            for (java.lang.reflect.Field field : fields) {
+                if (fieldCount >= 60) break;
+                if (fieldCount > 0 && !out.toString().endsWith("[")) out.append(',');
+                out.append(java.lang.reflect.Modifier.toString(field.getModifiers()))
+                        .append(' ').append(field.getType().getSimpleName())
+                        .append(' ').append(field.getName());
+                fieldCount++;
+            }
+            out.append(']');
+            current = current.getSuperclass();
+        }
+        out.append(",methods=[");
+        try {
+            java.lang.reflect.Method[] methods = target.getDeclaredMethods();
+            java.util.Arrays.sort(methods, new java.util.Comparator<java.lang.reflect.Method>() {
+                @Override public int compare(java.lang.reflect.Method a, java.lang.reflect.Method b) {
+                    return a.getName().compareTo(b.getName());
+                }
+            });
+            for (java.lang.reflect.Method method : methods) {
+                if (methodCount >= 50) break;
+                if (methodCount > 0) out.append(',');
+                out.append(method.getName()).append('(');
+                Class<?>[] params = method.getParameterTypes();
+                for (int i = 0; i < params.length; i++) {
+                    if (i > 0) out.append('|');
+                    out.append(params[i].getSimpleName());
+                }
+                out.append("):").append(method.getReturnType().getSimpleName());
+                methodCount++;
+            }
+        } catch (Throwable ignored) { }
+        out.append("]}");
+        return out.toString();
     }
 
     private static void inspect(Activity activity, View decor, Logger logger) {
