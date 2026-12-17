@@ -622,7 +622,27 @@ public final class WeChatAntiRecall extends XposedModule {
                                         } else if (arg instanceof java.io.FileDescriptor) {
                                             java.io.FileDescriptor fd = (java.io.FileDescriptor) arg;
                                             details.append("FileDescriptor(valid=")
-                                                    .append(fd.valid()).append(")");
+                                                    .append(fd.valid());
+                                            if (fd.valid()) {
+                                                try {
+                                                    android.system.StructStat stat =
+                                                            android.system.Os.fstat(fd);
+                                                    long mode = stat.st_mode & 0170000;
+                                                    String kind = mode == 0100000 ? "regular"
+                                                            : mode == 0010000 ? "fifo"
+                                                            : mode == 0140000 ? "socket"
+                                                            : mode == 0020000 ? "char"
+                                                            : mode == 0060000 ? "block"
+                                                            : "other";
+                                                    details.append(",kind=").append(kind)
+                                                            .append(",size=").append(stat.st_size);
+                                                } catch (Throwable statError) {
+                                                    details.append(",statError=")
+                                                            .append(statError.getClass()
+                                                                    .getSimpleName());
+                                                }
+                                            }
+                                            details.append(")");
                                         } else if (arg instanceof Long) {
                                             details.append("Long(value=").append(arg).append(")");
                                         } else {
