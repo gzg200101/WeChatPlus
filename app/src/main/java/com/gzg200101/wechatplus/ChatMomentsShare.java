@@ -1896,6 +1896,7 @@ public final class ChatMomentsShare {
                     videoIntent.setComponent(new ComponentName("com.tencent.mm",
                             "com.tencent.mm.ui.tools.ShareToTimeLineUI"));
                     videoIntent.setType("video/mp4");
+                    Context context = root.getContext();
                     // Restore the previously tested same-package handoff.
                     // The extracted file lives in WeChat's own cache because this
                     // hook runs with WeChat's Context; the module provider has a
