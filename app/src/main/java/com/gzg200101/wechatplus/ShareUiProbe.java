@@ -346,7 +346,8 @@ public final class ShareUiProbe {
                     if (n > 0) out.append(',');
                     Object item;
                     try { item = bundle.get(key); } catch (Throwable ignored) { item = null; }
-                    out.append(key).append('=').append(runtimeTypeShape(item));
+                    out.append(key).append('=').append(runtimeTypeShape(item))
+                            .append(describeNestedValueStructure(item));
                     n++;
                 }
                 return out.append("]}").toString();
@@ -359,7 +360,8 @@ public final class ShareUiProbe {
                     if (n >= 6) break;
                     if (n > 0) out.append(',');
                     out.append("key:").append(runtimeTypeShape(entry.getKey()))
-                            .append(",value:").append(runtimeTypeShape(entry.getValue()));
+                            .append(",value:").append(runtimeTypeShape(entry.getValue()))
+                            .append(describeNestedValueStructure(entry.getValue()));
                     n++;
                 }
                 return out.append("]}").toString();
@@ -371,7 +373,8 @@ public final class ShareUiProbe {
                 for (Object item : collection) {
                     if (n >= 6) break;
                     if (n > 0) out.append(',');
-                    out.append(runtimeTypeShape(item));
+                    out.append(runtimeTypeShape(item))
+                            .append(describeNestedValueStructure(item));
                     n++;
                 }
                 return out.append("]}").toString();
@@ -410,8 +413,17 @@ public final class ShareUiProbe {
 
     private static String runtimeTypeShape(Object value) {
         if (value == null) return "null";
-        if (value instanceof String || value instanceof CharSequence)
-            return "String(length=" + value.toString().length() + ")";
+        if (value instanceof String || value instanceof CharSequence) {
+            String v = value.toString();
+            boolean contentUri = v.startsWith("content://");
+            boolean fileUri = v.startsWith("file://");
+            boolean absolutePath = v.startsWith("/");
+            boolean hasSlash = v.indexOf('/') >= 0;
+            boolean hasDot = v.lastIndexOf('.') > v.lastIndexOf('/');
+            return "String(length=" + v.length() + ",contentUri=" + contentUri
+                    + ",fileUri=" + fileUri + ",absolutePath=" + absolutePath
+                    + ",hasSlash=" + hasSlash + ",hasExtensionLikeSuffix=" + hasDot + ")";
+        }
         if (value instanceof Number || value instanceof Boolean || value instanceof Character)
             return value.getClass().getSimpleName();
         if (value instanceof Bundle) return "Bundle";
