@@ -73,9 +73,17 @@ public final class ChatMomentsShare {
                     || stat.st_size <= 0L || sourceOffset < 0L
                     || sourceOffset > stat.st_size) return;
             long available = stat.st_size - sourceOffset;
-            long length = requestedLength > 0L ? requestedLength : available;
-            if (length <= 0L || length > available
-                    || length > 64L * 1024L * 1024L) {
+            // Some WeChat MediaExtractor callers pass a very large sentinel
+            // instead of the physical byte count. For a regular file, never
+            // read beyond fstat's remaining size: treat non-positive or
+            // oversized lengths as "to end of file" and clamp safely.
+            long length = requestedLength <= 0L || requestedLength > available
+                    ? available : requestedLength;
+            if (requestedLength > available) {
+                diagnostic("[video-extract] source length clamped requested="
+                        + requestedLength + " available=" + available);
+            }
+            if (length <= 0L || length > 64L * 1024L * 1024L) {
                 diagnostic("[video-extract] source range rejected regular=true"
                         + " offset=" + sourceOffset + " requestedLength=" + requestedLength
                         + " available=" + available);
