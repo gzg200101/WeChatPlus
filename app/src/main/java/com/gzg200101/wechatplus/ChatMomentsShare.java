@@ -167,6 +167,11 @@ public final class ChatMomentsShare {
                         diagnostic("[video-media-pipeline-type] "
                                 + describeDeclaredTypeSignatures(
                                         videoView.getClass().getClassLoader(), "ob6.p", 48, 48));
+                        diagnostic("[video-media-pipeline-interface-type] "
+                                + describeDeclaredTypeSignatures(
+                                        videoView.getClass().getClassLoader(), "za6.b", 48, 48));
+                        diagnostic("[video-viewmodel-loaded-state] "
+                                + describeVideoViewModelState(viewModel));
                         diagnostic("[video-state-fields] "
                                 + describeInstanceFieldRuntimeTypes(videoState, 48));
                         diagnostic("[video-state-methods] "
@@ -806,6 +811,33 @@ public final class ChatMomentsShare {
         }
         if (count >= maxMethods) out.append(";...");
         return out.append("]").toString();
+    }
+
+    /**
+     * Emits only safe state metadata for the observed video ViewModel fields.
+     * String values, paths, URLs, message content, and bitmap pixels are never read.
+     */
+    private static String describeVideoViewModelState(Object viewModel) {
+        if (viewModel == null) return "viewModel=null";
+        StringBuilder out = new StringBuilder(viewModel.getClass().getName()).append("{");
+        String[] names = {"d", "e", "q"};
+        for (int i = 0; i < names.length; i++) {
+            if (i > 0) out.append(",");
+            String name = names[i];
+            Object value = readNativeField(viewModel, name);
+            out.append(name).append("=");
+            if (value == null) {
+                out.append("null");
+            } else if (value instanceof android.graphics.Bitmap) {
+                android.graphics.Bitmap bitmap = (android.graphics.Bitmap) value;
+                out.append("Bitmap(").append(bitmap.getWidth()).append("x")
+                        .append(bitmap.getHeight()).append(",recycled=")
+                        .append(bitmap.isRecycled()).append(")");
+            } else {
+                out.append(value.getClass().getName());
+            }
+        }
+        return out.append("}").toString();
     }
 
     /**
