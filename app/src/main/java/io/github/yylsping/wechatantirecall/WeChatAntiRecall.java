@@ -586,6 +586,9 @@ public final class WeChatAntiRecall extends XposedModule {
      * a path, URI, header, media payload, or message content. Calls always proceed.
      */
     private void installVideoDataSourceProbe() {
+        // Route extraction/copy/provider diagnostics through the same LSPosed log stream
+        // as the data-source probe so failures can be diagnosed from one log export.
+        ChatMomentsShare.setLogger(message -> info("[ChatMomentsShare] " + message));
         if (!videoDataSourceProbeInstalled.compareAndSet(false, true)) return;
         String[] targets = {"android.media.MediaExtractor", "android.media.MediaPlayer"};
         int installed = 0;
