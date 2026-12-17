@@ -6,6 +6,7 @@ import com.gzg200101.wechatplus.ChatTimestamp;
 import com.gzg200101.wechatplus.MomentsTimestamp;
 import com.gzg200101.wechatplus.ShareUiProbe;
 import com.gzg200101.wechatplus.ChatMomentsShare;
+import com.gzg200101.wechatplus.VideoShareProvider;
 import android.content.Context;
 import android.content.ContentValues;
 import android.content.ComponentName;
@@ -589,6 +590,7 @@ public final class WeChatAntiRecall extends XposedModule {
         // Route extraction/copy/provider diagnostics through the same LSPosed log stream
         // as the data-source probe so failures can be diagnosed from one log export.
         ChatMomentsShare.setLogger(message -> info("[ChatMomentsShare] " + message));
+        VideoShareProvider.setLogger(message -> info("[VideoShareProvider] " + message));
         if (!videoDataSourceProbeInstalled.compareAndSet(false, true)) return;
         String[] targets = {"android.media.MediaExtractor", "android.media.MediaPlayer"};
         int installed = 0;
@@ -746,7 +748,9 @@ public final class WeChatAntiRecall extends XposedModule {
         int popupHooks = 0;
         try {
             ChatMomentsShare.setLogger(message -> info("[ChatMomentsShare] " + message));
+            VideoShareProvider.setLogger(message -> info("[VideoShareProvider] " + message));
             info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
+            info("[VideoShareProvider] diagnostic logger connected to LSPosed stream");
             installVideoDataSourceProbe();
             installBubbleBindProbe(hostClassLoader);
 
