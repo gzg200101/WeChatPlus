@@ -2,6 +2,7 @@ package com.gzg200101.wechatplus;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.ContextWrapper;
@@ -9,6 +10,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
+import android.os.Build;
+import android.provider.MediaStore;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -26,6 +29,8 @@ import android.system.StructStat;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
+import java.io.OutputStream;
 
 
 /**
@@ -1866,6 +1871,66 @@ public final class ChatMomentsShare {
         return null;
     }
 
+    /**
+     * Copies the extracted MP4 into the host app's MediaStore collection and
+     * returns a content:// URI. Because this code executes with WeChat's Context,
+     * the row is owned by WeChat and can be opened by its Moments composer.
+     */
+    private static Uri publishVideoToMediaStore(Context context, File source)
+            throws java.io.IOException {
+        if (source == null || !source.isFile() || source.length() <= 0L
+                || source.length() > 64L * 1024L * 1024L) {
+            throw new java.io.IOException("invalid extracted video");
+        }
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Video.Media.DISPLAY_NAME,
+                "WeChatPlus-" + System.currentTimeMillis() + ".mp4");
+        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        if (Build.VERSION.SDK_INT >= 29) {
+            values.put(MediaStore.Video.Media.RELATIVE_PATH,
+                    "Movies/WeChatPlus");
+            values.put(MediaStore.Video.Media.IS_PENDING, 1);
+        }
+        Uri collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+        Uri published = context.getContentResolver().insert(collection, values);
+        if (published == null) throw new java.io.IOException("MediaStore insert failed");
+        boolean complete = false;
+        try (FileInputStream input = new FileInputStream(source);
+             OutputStream output = context.getContentResolver().openOutputStream(published, "w")) {
+            if (output == null) throw new java.io.IOException("MediaStore output unavailable");
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            long copied = 0L;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+                copied += count;
+            }
+            output.flush();
+            if (copied != source.length()) {
+                throw new java.io.IOException("MediaStore size mismatch");
+            }
+        } catch (Throwable error) {
+            try { context.getContentResolver().delete(published, null, null); }
+            catch (Throwable ignored) { }
+            if (error instanceof java.io.IOException) throw (java.io.IOException) error;
+            throw new java.io.IOException("MediaStore copy failed", error);
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues ready = new ContentValues();
+            ready.put(MediaStore.Video.Media.IS_PENDING, 0);
+            int updated = context.getContentResolver().update(published, ready, null, null);
+            if (updated <= 0) {
+                try { context.getContentResolver().delete(published, null, null); }
+                catch (Throwable ignored) { }
+                throw new java.io.IOException("MediaStore publish failed");
+            }
+        }
+        complete = true;
+        diagnostic("[video-share] content URI published bytes=" + source.length()
+                + " authority=" + published.getAuthority());
+        return published;
+    }
+
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
         Object message = selectedMessage;
@@ -1897,12 +1962,13 @@ public final class ChatMomentsShare {
                             "com.tencent.mm.ui.tools.ShareToTimeLineUI"));
                     videoIntent.setType("video/mp4");
                     Context context = root.getContext();
-                    // Restore the previously tested same-package handoff.
-                    // The extracted file lives in WeChat's own cache because this
-                    // hook runs with WeChat's Context; the module provider has a
-                    // different private cache and cannot serve this file directly.
-                    Uri videoUri = Uri.fromFile(extracted);
+                    // Publish a readable content:// URI owned by the host WeChat
+                    // package. A file:// URI does not provide a reliable cross-process
+                    // read grant on modern Android, even when the composer opens.
+                    Uri videoUri = publishVideoToMediaStore(context, extracted);
                     videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
+                    videoIntent.setClipData(ClipData.newUri(
+                            context.getContentResolver(), "WeChatPlus video", videoUri));
                     videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     Context launchContext = context;
                     while (launchContext instanceof ContextWrapper
