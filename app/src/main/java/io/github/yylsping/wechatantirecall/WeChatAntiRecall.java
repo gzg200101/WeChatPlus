@@ -746,6 +746,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                     if (receiver instanceof View
                                             && Looper.myLooper() == Looper.getMainLooper()) {
                                         ChatMomentsShare.onLongPress((View) receiver);
+                                        ChatMomentsShare.logMessageLongPressShape((View) receiver);
                                     }
                                 } catch (Throwable ignored) { }
                                 return chain.proceed();
