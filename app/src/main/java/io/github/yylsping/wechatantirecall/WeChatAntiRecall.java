@@ -961,7 +961,7 @@ public final class WeChatAntiRecall extends XposedModule {
                             .setId("wechatplus.chatmoments.image-long-click." + hooked)
                             .intercept(chain -> {
                                 try {
-                                    ChatMomentsShare.logImageMessageRecord(
+                                    ChatMomentsShare.logImageHandlerDelegate(
                                             chain.getThisObject(), "long-click-handler");
                                     for (int i = 0; i < candidate.getParameterCount(); i++) {
                                         Object arg = chain.getArg(i);
