@@ -756,6 +756,46 @@ public final class ChatMomentsShare {
         }
     }
 
+
+    public static void logImageViewModelState(Object receiver, String phase) {
+        if (receiver == null || !"com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView".equals(receiver.getClass().getName())) return;
+        String modelClass = "unavailable";
+        String holderClass = "unavailable";
+        String modelStatus = "missing";
+        String holderStatus = "missing";
+        try {
+            Class<?> c = receiver.getClass();
+            java.lang.reflect.Method m = null;
+            while (c != null && m == null) {
+                try { m = c.getDeclaredMethod("getViewModel"); }
+                catch (NoSuchMethodException ignored) { c = c.getSuperclass(); }
+            }
+            if (m != null) {
+                m.setAccessible(true);
+                Object v = m.invoke(receiver);
+                modelClass = v == null ? "null" : v.getClass().getName();
+                modelStatus = "ok";
+            }
+        } catch (Throwable e) { modelStatus = e.getClass().getSimpleName(); }
+        try {
+            Class<?> c = receiver.getClass();
+            java.lang.reflect.Method m = null;
+            while (c != null && m == null) {
+                try { m = c.getDeclaredMethod("getHolder"); }
+                catch (NoSuchMethodException ignored) { c = c.getSuperclass(); }
+            }
+            if (m != null) {
+                m.setAccessible(true);
+                Object v = m.invoke(receiver);
+                holderClass = v == null ? "null" : v.getClass().getName();
+                holderStatus = "ok";
+            }
+        } catch (Throwable e) { holderStatus = e.getClass().getSimpleName(); }
+        diagnostic("[image-mvvm-state] phase=" + phase + " receiver="
+                + receiver.getClass().getName() + " getViewModel=" + modelStatus
+                + ":" + modelClass + " getHolder=" + holderStatus + ":" + holderClass);
+    }
+
     /**
      * Inject beside the native "收藏" item. Menu visibility must not depend on
      * whether the long-press receiver was the actual text view.
