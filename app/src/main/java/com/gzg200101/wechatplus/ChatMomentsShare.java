@@ -757,6 +757,50 @@ public final class ChatMomentsShare {
     }
 
 
+
+    /**
+     * Focused message-record inspection at the image row callback boundary.
+     * Emits member names/types and runtime classes only; never emits field values,
+     * message text, media paths, URLs, or identifiers.
+     */
+    public static void logImageMessageRecord(Object record, String phase) {
+        if (record == null) {
+            diagnostic("[image-message-record] phase=" + phase + " record=null");
+            return;
+        }
+        try {
+            Class<?> type = record.getClass();
+            diagnostic("[image-message-record] phase=" + phase + " class=" + type.getName());
+            int depth = 0;
+            for (Class<?> current = type; current != null && current != Object.class
+                    && depth < 8; current = current.getSuperclass(), depth++) {
+                int count = 0;
+                for (java.lang.reflect.Field field : current.getDeclaredFields()) {
+                    if (count++ >= 100) break;
+                    if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                    String runtimeName = "primitive";
+                    if (!field.getType().isPrimitive()) {
+                        try {
+                            field.setAccessible(true);
+                            Object value = field.get(record);
+                            runtimeName = value == null ? "null" : value.getClass().getName();
+                        } catch (Throwable error) {
+                            runtimeName = "unreadable:" + error.getClass().getSimpleName();
+                        }
+                    }
+                    diagnostic("[image-message-field] phase=" + phase
+                            + " owner=" + current.getName()
+                            + " field=" + field.getName()
+                            + " declared=" + field.getType().getName()
+                            + " runtime=" + runtimeName);
+                }
+            }
+        } catch (Throwable error) {
+            diagnostic("[image-message-record] phase=" + phase + " skipped="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     public static void logImageViewInteraction(View view, String phase) {
         if (view == null || !"com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
                 .equals(view.getClass().getName())) return;
