@@ -1900,6 +1900,7 @@ public final class ChatMomentsShare {
                     // The extracted file lives in WeChat's own cache because this
                     // hook runs with WeChat's Context; the module provider has a
                     // different private cache and cannot serve this file directly.
+                    Context context = root.getContext();
                     Uri videoUri = Uri.fromFile(extracted);
                     videoIntent.putExtra(Intent.EXTRA_STREAM, videoUri);
                     videoIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
