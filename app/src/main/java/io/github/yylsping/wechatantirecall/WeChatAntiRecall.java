@@ -595,6 +595,7 @@ public final class WeChatAntiRecall extends XposedModule {
             installMvvmSetViewModelProbe(hostClassLoader);
             installImageMvvmTouchProbe(hostClassLoader);
             installImageLongClickHandlerProbe(hostClassLoader);
+            installImageAttachmentModelProbe(hostClassLoader);
             installImageMessageRecordProbe(hostClassLoader);
 
 
@@ -991,6 +992,53 @@ public final class WeChatAntiRecall extends XposedModule {
                     + error.getClass().getSimpleName());
         }
         info("[ChatMomentsShare][image-long-click] hooks=" + hooked);
+    }
+
+    /** Probe the f9 -> a9 image attachment model conversion without invoking extra methods. */
+    private void installImageAttachmentModelProbe(ClassLoader loader) {
+        int hooked = 0;
+        try {
+            Class<?> handler = Class.forName("gp5.i7", false, loader);
+            for (Method candidate : handler.getDeclaredMethods()) {
+                Class<?>[] params = candidate.getParameterTypes();
+                if (!"k".equals(candidate.getName()) || Modifier.isStatic(candidate.getModifiers())
+                        || params.length != 4
+                        || !"com.tencent.mm.storage.f9".equals(params[0].getName())
+                        || !"com.tencent.mm.storage.a9".equals(candidate.getReturnType().getName())) {
+                    continue;
+                }
+                try {
+                    candidate.setAccessible(true);
+                    final String signature = candidate.toGenericString();
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.image-attachment-model." + hooked)
+                            .intercept(chain -> {
+                                Object record = chain.getArg(0);
+                                Object result = chain.proceed();
+                                try {
+                                    ChatMomentsShare.logImageMessageRecord(
+                                            record, "handler-k-input");
+                                    ChatMomentsShare.logImageAttachmentModel(
+                                            result, "handler-k-result");
+                                } catch (Throwable probeError) {
+                                    info("[ChatMomentsShare][image-attachment-model] probe skipped="
+                                            + probeError.getClass().getSimpleName());
+                                }
+                                return result;
+                            });
+                    hooked++;
+                    info("[ChatMomentsShare][image-attachment-model] hooked " + signature);
+                } catch (Throwable hookError) {
+                    info("[ChatMomentsShare][image-attachment-model] candidate skipped="
+                            + hookError.getClass().getSimpleName());
+                }
+            }
+        } catch (Throwable error) {
+            info("[ChatMomentsShare][image-attachment-model] unavailable="
+                    + error.getClass().getSimpleName());
+        }
+        info("[ChatMomentsShare][image-attachment-model] hooks=" + hooked);
     }
 
     private void installImageMessageRecordProbe(ClassLoader loader) {
