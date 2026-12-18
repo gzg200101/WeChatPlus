@@ -10,6 +10,7 @@ on:
       - "feature/moments-timestamp-fix"
       - "fix/moments-share-capture-diagnostics"
       - "fix/video-media-field-probe"
+      - "restore/video-composer-known-good"
   workflow_dispatch:
 
 jobs:
