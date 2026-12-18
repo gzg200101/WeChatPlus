@@ -765,35 +765,54 @@ public final class WeChatAntiRecall extends XposedModule {
                                         + " receiver=" + (receiver == null ? "null" : receiver.getClass().getName())
                                         + " arg0=" + (first == null ? "null" : first.getClass().getName())
                                         + " arg1=" + (second == null ? "null" : second.getClass().getName()));
-                                // Inspect only reference-field runtime types on both model
-                                // arguments. Never emit field values, IDs, paths, URLs or media.
+                                // Read reference types only. Never emit values, IDs, paths, URLs or media.
                                 Object[] models = new Object[]{first, second};
                                 for (int modelIndex = 0; modelIndex < models.length; modelIndex++) {
                                     Object modelArg = models[modelIndex];
-                                    if (modelArg == null) continue;
+                                    if (modelArg == null) {
+                                        info("[ChatMomentsShare][video-mvvm-ref-summary] arg="
+                                                + modelIndex + " nullModel=true fields=0 success=0 errors=0");
+                                        continue;
+                                    }
                                     info("[ChatMomentsShare][video-mvvm-shape] arg=" + modelIndex
                                             + " " + describeClassShape(modelArg.getClass()));
+                                    int checkedFields = 0;
+                                    int successfulReads = 0;
+                                    int readErrors = 0;
                                     for (Class<?> current = modelArg.getClass();
                                             current != null && current != Object.class;
                                             current = current.getSuperclass()) {
                                         for (Field modelField : current.getDeclaredFields()) {
                                             if (Modifier.isStatic(modelField.getModifiers())
                                                     || modelField.getType().isPrimitive()) continue;
+                                            checkedFields++;
                                             try {
                                                 modelField.setAccessible(true);
                                                 Object nested = modelField.get(modelArg);
+                                                successfulReads++;
                                                 info("[ChatMomentsShare][video-mvvm-ref] arg=" + modelIndex
                                                         + " field=" + modelField.getName()
                                                         + " declared=" + modelField.getType().getName()
-                                                        + " runtime=" + (nested == null ? "null" : nested.getClass().getName()));
+                                                        + " read=ok runtime="
+                                                        + (nested == null ? "null" : nested.getClass().getName()));
+                                                // Class signatures only; deliberately do not inspect
+                                                // String contents or invoke toString() on any object.
                                                 if (nested != null) {
                                                     info("[ChatMomentsShare][video-mvvm-ref-shape] arg="
                                                             + modelIndex + " field=" + modelField.getName()
                                                             + " " + describeClassShape(nested.getClass()));
                                                 }
-                                            } catch (Throwable ignored) { }
+                                            } catch (Throwable fieldError) {
+                                                readErrors++;
+                                                info("[ChatMomentsShare][video-mvvm-ref-error] arg="
+                                                        + modelIndex + " field=" + modelField.getName()
+                                                        + " error=" + fieldError.getClass().getSimpleName());
+                                            }
                                         }
                                     }
+                                    info("[ChatMomentsShare][video-mvvm-ref-summary] arg="
+                                            + modelIndex + " fields=" + checkedFields
+                                            + " success=" + successfulReads + " errors=" + readErrors);
                                 }
                                 Object result = chain.proceed();
                                 info("[ChatMomentsShare][video-mvvm-bind] phase=after signature="
