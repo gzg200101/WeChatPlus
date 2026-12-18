@@ -939,46 +939,64 @@ public final class WeChatAntiRecall extends XposedModule {
         int hooked = 0;
         try {
             Class<?> mvvmClass = Class.forName("com.tencent.mm.mvvm.MvvmView", false, loader);
-            Class<?> modelInterface = Class.forName("r91.p", false, loader);
-            Method setter = mvvmClass.getDeclaredMethod("setViewModel", modelInterface);
-            setter.setAccessible(true);
-            hook(setter)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .setId("wechatplus.chatmoments.mvvm.setViewModel")
-                    .intercept(chain -> {
-                        Object receiver = chain.getThisObject();
-                        Object model = chain.getArg(0);
-                        String receiverName = receiver == null ? "null"
-                                : receiver.getClass().getName();
-                        String modelName = model == null ? "null"
-                                : model.getClass().getName();
-                        String caller = "unknown";
-                        try {
-                            StackTraceElement[] stack = new Throwable().getStackTrace();
-                            for (StackTraceElement frame : stack) {
-                                String className = frame.getClassName();
-                                if (className.startsWith("com.tencent.mm.")
-                                        && !className.equals(WeChatAntiRecall.class.getName())) {
-                                    caller = className + "#" + frame.getMethodName();
-                                    break;
-                                }
-                            }
-                        } catch (Throwable ignored) { }
-                        ChatMomentsShare.logImageViewModelState(receiver, "before");
-                        Object result = chain.proceed();
-                        info("[ChatMomentsShare][mvvm-setViewModel] receiver="
-                                + receiverName + " model=" + modelName
-                                + " caller=" + caller);
-                        ChatMomentsShare.logImageViewModelState(receiver, "after");
-                        return result;
-                    });
-            hooked++;
+            for (Class<?> current = mvvmClass; current != null && current != Object.class;
+                    current = current.getSuperclass()) {
+                for (Method candidate : current.getDeclaredMethods()) {
+                    if (!"setViewModel".equals(candidate.getName())
+                            || candidate.getParameterCount() != 1
+                            || Modifier.isStatic(candidate.getModifiers())) continue;
+                    try {
+                        candidate.setAccessible(true);
+                        final String signature = candidate.toGenericString();
+                        hook(candidate)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .setId("wechatplus.chatmoments.mvvm.setViewModel."
+                                        + hooked)
+                                .intercept(chain -> {
+                                    Object receiver = chain.getThisObject();
+                                    Object model = chain.getArg(0);
+                                    String receiverName = receiver == null ? "null"
+                                            : receiver.getClass().getName();
+                                    String modelName = model == null ? "null"
+                                            : model.getClass().getName();
+                                    String caller = "unknown";
+                                    try {
+                                        for (StackTraceElement frame
+                                                : new Throwable().getStackTrace()) {
+                                            String className = frame.getClassName();
+                                            if (className.startsWith("com.tencent.mm.")
+                                                    && !className.equals(
+                                                            WeChatAntiRecall.class.getName())) {
+                                                caller = className + "#" + frame.getMethodName();
+                                                break;
+                                            }
+                                        }
+                                    } catch (Throwable ignored) { }
+                                    ChatMomentsShare.logImageViewModelState(receiver, "before");
+                                    Object result = chain.proceed();
+                                    info("[ChatMomentsShare][mvvm-setViewModel] signature="
+                                            + signature + " receiver=" + receiverName
+                                            + " model=" + modelName + " caller=" + caller);
+                                    ChatMomentsShare.logImageViewModelState(receiver, "after");
+                                    return result;
+                                });
+                        hooked++;
+                        info("[ChatMomentsShare][mvvm-setViewModel] hooked signature="
+                                + signature);
+                    } catch (Throwable hookError) {
+                        info("[ChatMomentsShare][mvvm-setViewModel] candidate skipped="
+                                + candidate.getName() + "/" + candidate.getParameterCount()
+                                + " error=" + hookError.getClass().getSimpleName());
+                    }
+                }
+            }
         } catch (Throwable error) {
             info("[ChatMomentsShare][mvvm-setViewModel] hook unavailable="
                     + error.getClass().getSimpleName());
             mvvmSetViewModelProbeInstalled.set(false);
         }
         info("[ChatMomentsShare][mvvm-setViewModel] installed hooks=" + hooked);
+        if (hooked == 0) mvvmSetViewModelProbeInstalled.set(false);
     }
 
     private void installWindowLifecycleProbe() {
