@@ -739,6 +739,49 @@ public final class WeChatAntiRecall extends XposedModule {
                         + videoProbeError.getClass().getSimpleName());
             }
 
+            // Directly observe the concrete MVVM video view's known bind/update
+            // method. The native holder hook can be bypassed by the MVVM renderer,
+            // while this method receives the two model-layer arguments.
+            try {
+                Class<?> videoViewClass = Class.forName(
+                        "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingVideoMvvmView",
+                        false, hostClassLoader);
+                int videoMvvmHooks = 0;
+                for (Method candidate : videoViewClass.getDeclaredMethods()) {
+                    Class<?>[] params = candidate.getParameterTypes();
+                    if (!"e".equals(candidate.getName()) || params.length != 2
+                            || candidate.getReturnType() != void.class) continue;
+                    candidate.setAccessible(true);
+                    final String signature = candidate.toGenericString();
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.video.mvvm.bind." + videoMvvmHooks)
+                            .intercept(chain -> {
+                                Object receiver = chain.getThisObject();
+                                Object first = chain.getArg(0);
+                                Object second = chain.getArg(1);
+                                info("[ChatMomentsShare][video-mvvm-bind] phase=before"
+                                        + " signature=" + signature
+                                        + " receiver=" + (receiver == null ? "null" : receiver.getClass().getName())
+                                        + " arg0=" + (first == null ? "null" : first.getClass().getName())
+                                        + " arg1=" + (second == null ? "null" : second.getClass().getName()));
+                                Object result = chain.proceed();
+                                info("[ChatMomentsShare][video-mvvm-bind] phase=after signature="
+                                        + signature);
+                                return result;
+                            });
+                    videoMvvmHooks++;
+                    info("[ChatMomentsShare] video MVVM bind hook installed: " + signature);
+                }
+                info("[ChatMomentsShare] video MVVM bind probe hooks=" + videoMvvmHooks);
+                if (videoMvvmHooks == 0) {
+                    info("[ChatMomentsShare] video MVVM bind probe: no matching e/2/void method");
+                }
+            } catch (Throwable videoMvvmError) {
+                info("[ChatMomentsShare] video MVVM bind probe unavailable: "
+                        + videoMvvmError.getClass().getSimpleName());
+            }
+
             // Inspect the native video-holder binding method. Its signature was
             // observed on the actual video row: d(z61.l0, f9, cm5.d, Context).
             try {
