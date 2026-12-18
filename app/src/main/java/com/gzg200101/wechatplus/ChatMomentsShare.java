@@ -481,6 +481,52 @@ public final class ChatMomentsShare {
         captureFromView(target, "long-press");
     }
 
+    /** Logs a bounded Java type hierarchy using signatures only; never reads instance values. */
+    private static void logDiagnosticTypeHierarchy(String label, Class<?> start) {
+        Class<?> type = start;
+        for (int depth = 0; type != null && type != Object.class && depth < 5; depth++) {
+            try {
+                StringBuilder out = new StringBuilder("[")
+                        .append(label).append("-type] depth=").append(depth)
+                        .append(" class=").append(type.getName()).append("{fields=");
+                java.lang.reflect.Field[] fields = type.getDeclaredFields();
+                int fc = Math.min(fields.length, 32);
+                for (int i = 0; i < fc; i++) {
+                    if (i > 0) out.append(",");
+                    out.append(fields[i].getName()).append(":")
+                            .append(fields[i].getType().getName());
+                }
+                if (fields.length > fc) out.append(",...");
+                out.append(";methods=");
+                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+                int mc = Math.min(methods.length, 36);
+                for (int i = 0; i < mc; i++) {
+                    if (i > 0) out.append(",");
+                    java.lang.reflect.Method method = methods[i];
+                    out.append(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int p = 0; p < params.length; p++) {
+                        if (p > 0) out.append("|");
+                        out.append(params[p].getName());
+                    }
+                    out.append("):").append(method.getReturnType().getName());
+                }
+                if (methods.length > mc) out.append(",...");
+                out.append(";interfaces=");
+                Class<?>[] interfaces = type.getInterfaces();
+                for (int i = 0; i < interfaces.length; i++) {
+                    if (i > 0) out.append(",");
+                    out.append(interfaces[i].getName());
+                }
+                diagnostic(out.append("}").toString());
+            } catch (Throwable error) {
+                diagnostic("[" + label + "-type] depth=" + depth + " skipped="
+                        + error.getClass().getSimpleName());
+            }
+            type = type.getSuperclass();
+        }
+    }
+
     /**
      * Read-only probe for the concrete chat item that receives a long-click.
      * Emits class signatures and a bounded ancestor chain only; no message text,
@@ -512,6 +558,9 @@ public final class ChatMomentsShare {
                             + " " + describeDiagnosticObjectShape(current));
                     if ("com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
                             .equals(name)) {
+                        // The holder contains only Android view references. Inspect the
+                        // owner class and its inherited types to locate the row/model link.
+                        logDiagnosticTypeHierarchy("image-owner", current.getClass());
                         // This exact accessor is confirmed by the observed class signature.
                         // Inspect only the returned object's class metadata, never its values.
                         try {
@@ -519,6 +568,9 @@ public final class ChatMomentsShare {
                             Object holder = getter.invoke(current);
                             diagnostic("[message-longpress-holder-shape] level=" + level
                                     + " holder=" + describeDiagnosticObjectShape(holder));
+                            if (holder != null) {
+                                logDiagnosticTypeHierarchy("image-holder", holder.getClass());
+                            }
                         } catch (Throwable holderError) {
                             diagnostic("[message-longpress-holder-shape] level=" + level
                                     + " unavailable=" + holderError.getClass().getSimpleName());
