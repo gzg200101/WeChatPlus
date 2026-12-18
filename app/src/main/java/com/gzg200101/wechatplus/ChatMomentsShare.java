@@ -757,6 +757,33 @@ public final class ChatMomentsShare {
     }
 
 
+    public static void logImageViewInteraction(View view, String phase) {
+        if (view == null || !"com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
+                .equals(view.getClass().getName())) return;
+        logImageViewModelState(view, phase);
+        try {
+            StringBuilder hierarchy = new StringBuilder();
+            Class<?> current = view.getClass();
+            int depth = 0;
+            while (current != null && current != Object.class && depth++ < 5) {
+                if (hierarchy.length() > 0) hierarchy.append(" <- ");
+                hierarchy.append(current.getName()).append("{");
+                int count = 0;
+                for (Method method : current.getDeclaredMethods()) {
+                    if (count++ >= 32) break;
+                    if (hierarchy.charAt(hierarchy.length() - 1) != '{') hierarchy.append(",");
+                    hierarchy.append(method.getName()).append("/").append(method.getParameterCount());
+                }
+                hierarchy.append("}");
+                current = current.getSuperclass();
+            }
+            diagnostic("[image-view-interaction] phase=" + phase + " methods=" + hierarchy);
+        } catch (Throwable error) {
+            diagnostic("[image-view-interaction] methods-unavailable="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     public static void logImageViewModelState(Object receiver, String phase) {
         if (receiver == null || !"com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView".equals(receiver.getClass().getName())) return;
         String modelClass = "unavailable";
