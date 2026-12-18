@@ -763,6 +763,80 @@ public final class ChatMomentsShare {
      * Emits member names/types and runtime classes only; never emits field values,
      * message text, media paths, URLs, or identifiers.
      */
+    /** Read-only shape probe for the delegate stored in m0.v. */
+    public static void logImageHandlerDelegate(Object handler, String phase) {
+        if (handler == null) {
+            diagnostic("[image-handler-delegate] phase=" + phase + " handler=null");
+            return;
+        }
+        try {
+            Class<?> owner = handler.getClass();
+            java.lang.reflect.Field delegateField = null;
+            for (Class<?> current = owner; current != null && current != Object.class;
+                    current = current.getSuperclass()) {
+                try {
+                    delegateField = current.getDeclaredField("v");
+                    break;
+                } catch (NoSuchFieldException ignored) { }
+            }
+            if (delegateField == null) {
+                diagnostic("[image-handler-delegate] phase=" + phase
+                        + " field-v=missing owner=" + owner.getName());
+                return;
+            }
+            delegateField.setAccessible(true);
+            Object delegate = delegateField.get(handler);
+            if (delegate == null) {
+                diagnostic("[image-handler-delegate] phase=" + phase
+                        + " owner=" + owner.getName() + " field=v runtime=null");
+                return;
+            }
+            Class<?> type = delegate.getClass();
+            diagnostic("[image-handler-delegate] phase=" + phase
+                    + " owner=" + owner.getName() + " field=v runtime=" + type.getName());
+            int depth = 0;
+            for (Class<?> current = type; current != null && current != Object.class
+                    && depth++ < 5; current = current.getSuperclass()) {
+                int fields = 0;
+                for (java.lang.reflect.Field field : current.getDeclaredFields()) {
+                    if (fields++ >= 80 || java.lang.reflect.Modifier.isStatic(
+                            field.getModifiers())) continue;
+                    String runtime = "primitive";
+                    if (!field.getType().isPrimitive()) {
+                        try {
+                            field.setAccessible(true);
+                            Object value = field.get(delegate);
+                            runtime = value == null ? "null" : value.getClass().getName();
+                        } catch (Throwable error) {
+                            runtime = "unreadable:" + error.getClass().getSimpleName();
+                        }
+                    }
+                    diagnostic("[image-handler-field] phase=" + phase
+                            + " owner=" + current.getName()
+                            + " field=" + field.getName()
+                            + " declared=" + field.getType().getName()
+                            + " runtime=" + runtime);
+                }
+                int methods = 0;
+                for (java.lang.reflect.Method method : current.getDeclaredMethods()) {
+                    if (methods++ >= 100) break;
+                    StringBuilder signature = new StringBuilder(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int i = 0; i < params.length; i++) {
+                        if (i > 0) signature.append(",");
+                        signature.append(params[i].getName());
+                    }
+                    signature.append("):").append(method.getReturnType().getName());
+                    diagnostic("[image-handler-method] phase=" + phase
+                            + " owner=" + current.getName() + " signature=" + signature);
+                }
+            }
+        } catch (Throwable error) {
+            diagnostic("[image-handler-delegate] phase=" + phase + " skipped="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     public static void logImageMessageRecord(Object record, String phase) {
         if (record == null) {
             diagnostic("[image-message-record] phase=" + phase + " record=null");
