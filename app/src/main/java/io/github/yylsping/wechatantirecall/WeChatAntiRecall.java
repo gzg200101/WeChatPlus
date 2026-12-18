@@ -774,13 +774,32 @@ public final class WeChatAntiRecall extends XposedModule {
                                     if (firstArg instanceof View) anchor = (View) firstArg;
                                 }
                                 if (Looper.myLooper() == Looper.getMainLooper()) {
-                                    try { ChatMomentsShare.preparePopup(popup, anchor); }
-                                    catch (Throwable ignored) { }
+                                    try {
+                                        StringBuilder argsShape = new StringBuilder();
+                                        for (int i = 0; i < candidate.getParameterCount(); i++) {
+                                            Object arg = chain.getArg(i);
+                                            if (i > 0) argsShape.append(",");
+                                            argsShape.append(i).append("=")
+                                                    .append(arg == null ? "null" : arg.getClass().getName());
+                                        }
+                                        info("[ChatMomentsShare][popup-show] phase=before method="
+                                                + name + " overload=" + candidate.getParameterCount()
+                                                + " anchor=" + (anchor == null ? "null" : anchor.getClass().getName())
+                                                + " args=[" + argsShape + "]");
+                                        ChatMomentsShare.preparePopup(popup, anchor);
+                                    } catch (Throwable popupProbeError) {
+                                        info("[ChatMomentsShare][popup-show] before probe skipped: "
+                                                + popupProbeError.getClass().getSimpleName());
+                                    }
                                 }
                                 Object result = chain.proceed();
                                 if (Looper.myLooper() == Looper.getMainLooper()) {
-                                    try { ChatMomentsShare.preparePopup(popup, anchor); }
-                                    catch (Throwable ignored) { }
+                                    try {
+                                        ChatMomentsShare.preparePopup(popup, anchor);
+                                    } catch (Throwable popupProbeError) {
+                                        info("[ChatMomentsShare][popup-show] after probe skipped: "
+                                                + popupProbeError.getClass().getSimpleName());
+                                    }
                                 }
                                 return result;
                             });
