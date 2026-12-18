@@ -843,6 +843,44 @@ public final class ChatMomentsShare {
                                     + " field=" + field.getName()
                                     + " class=" + runtime.getName()
                                     + " methods=" + shape);
+                            // Targeted class-shape inspection for the unresolved gp5.l7
+                            // wrapper. Signatures only: no method invocation or data values.
+                            if ("gp5.l7".equals(runtime.getName())) {
+                                try {
+                                    int nestedFieldCount = 0;
+                                    for (java.lang.reflect.Field nested
+                                            : runtime.getDeclaredFields()) {
+                                        if (nestedFieldCount++ >= 64) break;
+                                        if (java.lang.reflect.Modifier.isStatic(
+                                                nested.getModifiers())) continue;
+                                        diagnostic("[image-vm-gp5-field] phase=" + phase
+                                                + " owner=" + runtime.getName()
+                                                + " field=" + nested.getName()
+                                                + " declared=" + nested.getType().getName());
+                                    }
+                                    int nestedMethodCount = 0;
+                                    for (java.lang.reflect.Method nested
+                                            : runtime.getDeclaredMethods()) {
+                                        if (nestedMethodCount++ >= 64) break;
+                                        StringBuilder signature = new StringBuilder();
+                                        signature.append(nested.getName()).append("(");
+                                        Class<?>[] params = nested.getParameterTypes();
+                                        for (int p = 0; p < params.length; p++) {
+                                            if (p > 0) signature.append(",");
+                                            signature.append(params[p].getName());
+                                        }
+                                        signature.append("):")
+                                                .append(nested.getReturnType().getName());
+                                        diagnostic("[image-vm-gp5-method] phase=" + phase
+                                                + " owner=" + runtime.getName()
+                                                + " signature=" + signature);
+                                    }
+                                } catch (Throwable nestedError) {
+                                    diagnostic("[image-vm-gp5-shape] phase=" + phase
+                                            + " skipped="
+                                            + nestedError.getClass().getSimpleName());
+                                }
+                            }
                         }
                     } catch (Throwable fieldError) {
                         diagnostic("[image-vm-member] phase=" + phase
