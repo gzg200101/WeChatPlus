@@ -964,11 +964,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                 }
                             }
                         } catch (Throwable ignored) { }
+                        ChatMomentsShare.logImageViewModelState(receiver, "before");
                         Object result = chain.proceed();
                         info("[ChatMomentsShare][mvvm-setViewModel] receiver="
                                 + receiverName + " model=" + modelName
                                 + " caller=" + caller);
-                        ChatMomentsShare.logImageViewModelBinding(receiver, model);
+                        ChatMomentsShare.logImageViewModelState(receiver, "after");
                         return result;
                     });
             hooked++;
