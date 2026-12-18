@@ -682,8 +682,8 @@ public final class WeChatAntiRecall extends XposedModule {
                                     if (api.startsWith("MediaExtractor.setDataSource(")) {
                                         for (int i = 0; i < params.length; i++) {
                                             Object sourceArg = chain.getArg(i);
-                                            if (sourceArg instanceof java.io.FileDescriptor) {
-                                                try {
+                                            try {
+                                                if (sourceArg instanceof java.io.FileDescriptor) {
                                                     long sourceOffset = 0L;
                                                     long sourceLength = -1L;
                                                     if (i + 2 < params.length
@@ -693,21 +693,36 @@ public final class WeChatAntiRecall extends XposedModule {
                                                                 || params[i + 2] == Long.class)) {
                                                         Object offsetArg = chain.getArg(i + 1);
                                                         Object lengthArg = chain.getArg(i + 2);
-                                                        if (offsetArg instanceof Long) {
-                                                            sourceOffset = ((Long) offsetArg).longValue();
-                                                        }
-                                                        if (lengthArg instanceof Long) {
-                                                            sourceLength = ((Long) lengthArg).longValue();
-                                                        }
+                                                        if (offsetArg instanceof Number) sourceOffset = ((Number) offsetArg).longValue();
+                                                        if (lengthArg instanceof Number) sourceLength = ((Number) lengthArg).longValue();
                                                     }
                                                     ChatMomentsShare.captureVideoSource(
-                                                            (java.io.FileDescriptor) sourceArg,
-                                                            sourceOffset, sourceLength);
-                                                } catch (Throwable captureError) {
-                                                    info("[ChatMomentsShare] [video-extract] capture dispatch failed kind="
-                                                            + captureError.getClass().getSimpleName());
+                                                            (java.io.FileDescriptor) sourceArg, sourceOffset, sourceLength);
+                                                    break;
                                                 }
-                                                break;
+                                                if (sourceArg instanceof String) {
+                                                    String pathValue = (String) sourceArg;
+                                                    if (pathValue.startsWith("/")) {
+                                                        try (java.io.RandomAccessFile file =
+                                                                     new java.io.RandomAccessFile(pathValue, "r")) {
+                                                            ChatMomentsShare.captureVideoSource(
+                                                                    file.getFD(), 0L, file.length());
+                                                        }
+                                                        break;
+                                                    }
+                                                }
+                                                if (sourceArg instanceof android.content.res.AssetFileDescriptor) {
+                                                    android.content.res.AssetFileDescriptor afd =
+                                                            (android.content.res.AssetFileDescriptor) sourceArg;
+                                                    ChatMomentsShare.captureVideoSource(
+                                                            afd.getFileDescriptor(), afd.getStartOffset(),
+                                                            afd.getLength());
+                                                    break;
+                                                }
+                                            } catch (Throwable captureError) {
+                                                info("[ChatMomentsShare] [video-extract] capture dispatch failed source="
+                                                        + (sourceArg == null ? "null" : sourceArg.getClass().getSimpleName())
+                                                        + " kind=" + captureError.getClass().getSimpleName());
                                             }
                                         }
                                     }
