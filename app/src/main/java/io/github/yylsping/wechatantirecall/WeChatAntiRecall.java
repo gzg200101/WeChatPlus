@@ -594,6 +594,7 @@ public final class WeChatAntiRecall extends XposedModule {
             installBubbleBindProbe(hostClassLoader);
             installMvvmSetViewModelProbe(hostClassLoader);
             installImageMvvmTouchProbe(hostClassLoader);
+            installImageMessageRecordProbe(hostClassLoader);
 
 
             // WeChat's custom chat list may dispatch long-press gestures without
@@ -936,6 +937,57 @@ public final class WeChatAntiRecall extends XposedModule {
      * Logs only runtime class names and caller class/method names; no values,
      * message content, media paths, or identifiers are inspected.
      */
+
+    /**
+     * Observe only the image-row callbacks that receive WeChat's message record
+     * (f9) together with a View. The callback is always allowed to proceed.
+     */
+    private void installImageMessageRecordProbe(ClassLoader loader) {
+        int hooked = 0;
+        try {
+            Class<?> rowHandler = Class.forName("gp5.l7", false, loader);
+            for (Method candidate : rowHandler.getDeclaredMethods()) {
+                Class<?>[] params = candidate.getParameterTypes();
+                if (Modifier.isStatic(candidate.getModifiers()) || params.length < 2
+                        || !"com.tencent.mm.storage.f9".equals(params[0].getName())) continue;
+                boolean hasView = false;
+                for (Class<?> param : params) {
+                    if (View.class.isAssignableFrom(param)) { hasView = true; break; }
+                }
+                if (!hasView) continue;
+                try {
+                    candidate.setAccessible(true);
+                    final String signature = candidate.toGenericString();
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.image-message-record." + hooked)
+                            .intercept(chain -> {
+                                try {
+                                    Object[] args = new Object[params.length];
+                                    for (int i = 0; i < params.length; i++) args[i] = chain.getArg(i);
+                                    ChatMomentsShare.logImageMessageRecord(args[0],
+                                            candidate.getName());
+                                } catch (Throwable probeError) {
+                                    info("[ChatMomentsShare][image-message-record] probe skipped="
+                                            + probeError.getClass().getSimpleName());
+                                }
+                                return chain.proceed();
+                            });
+                    hooked++;
+                    info("[ChatMomentsShare][image-message-record] hooked " + signature);
+                } catch (Throwable hookError) {
+                    info("[ChatMomentsShare][image-message-record] candidate skipped="
+                            + candidate.getName() + " "
+                            + hookError.getClass().getSimpleName());
+                }
+            }
+        } catch (Throwable error) {
+            info("[ChatMomentsShare][image-message-record] unavailable="
+                    + error.getClass().getSimpleName());
+        }
+        info("[ChatMomentsShare][image-message-record] hooks=" + hooked);
+    }
+
     private void installImageMvvmTouchProbe(ClassLoader loader) {
         try {
             Class<?> imageViewClass = Class.forName(
