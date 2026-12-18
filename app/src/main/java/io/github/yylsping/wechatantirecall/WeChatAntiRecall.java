@@ -902,6 +902,45 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 + i + " " + describeClassShape(arg.getClass()));
                                     }
                                 }
+
+                                // Read-only scan of the original video message record (f9).
+                                // Log field declarations and runtime class shapes only; never
+                                // read String contents, invoke toString(), or expose media paths.
+                                Object messageRecord = chain.getArg(1);
+                                if (messageRecord != null) {
+                                    int recordFields = 0;
+                                    for (Class<?> recordType = messageRecord.getClass();
+                                            recordType != null && recordType != Object.class;
+                                            recordType = recordType.getSuperclass()) {
+                                        for (Field recordField : recordType.getDeclaredFields()) {
+                                            if (recordFields >= 80) break;
+                                            if (Modifier.isStatic(recordField.getModifiers())
+                                                    || recordField.getType().isPrimitive()
+                                                    || recordField.getType() == String.class) continue;
+                                            recordFields++;
+                                            try {
+                                                recordField.setAccessible(true);
+                                                Object recordRef = recordField.get(messageRecord);
+                                                info("[ChatMomentsShare][video-message-ref] field="
+                                                        + recordField.getName()
+                                                        + " declared=" + recordField.getType().getName()
+                                                        + " read=ok runtime="
+                                                        + (recordRef == null ? "null" : recordRef.getClass().getName()));
+                                                if (recordRef != null) {
+                                                    info("[ChatMomentsShare][video-message-ref-shape] field="
+                                                            + recordField.getName() + " "
+                                                            + describeClassShape(recordRef.getClass()));
+                                                }
+                                            } catch (Throwable recordError) {
+                                                info("[ChatMomentsShare][video-message-ref-error] field="
+                                                        + recordField.getName() + " error="
+                                                        + recordError.getClass().getSimpleName());
+                                            }
+                                        }
+                                    }
+                                    info("[ChatMomentsShare][video-message-ref-summary] checked="
+                                            + recordFields);
+                                }
                                 // Read only the runtime types of the two promising model
                                 // references (callback e and state q). Never log field values,
                                 // message identifiers, paths, URLs, or media contents.
