@@ -561,6 +561,33 @@ public final class ChatMomentsShare {
                         // The holder contains only Android view references. Inspect the
                         // owner class and its inherited types to locate the row/model link.
                         logDiagnosticTypeHierarchy("image-owner", current.getClass());
+                        // MvvmView exposes getViewModel(): inspect only the returned
+                        // object's runtime type hierarchy; never read its fields or call
+                        // any model methods. This is the likely link to the chat message.
+                        try {
+                            Class<?> ownerType = current.getClass();
+                            Class<?> mvvmType = ownerType;
+                            while (mvvmType != null
+                                    && !"com.tencent.mm.mvvm.MvvmView".equals(mvvmType.getName())) {
+                                mvvmType = mvvmType.getSuperclass();
+                            }
+                            if (mvvmType != null) {
+                                java.lang.reflect.Method viewModelGetter =
+                                        mvvmType.getMethod("getViewModel");
+                                Object viewModel = viewModelGetter.invoke(current);
+                                diagnostic("[message-longpress-viewmodel-shape] class="
+                                        + (viewModel == null ? "null" : viewModel.getClass().getName()));
+                                if (viewModel != null) {
+                                    logDiagnosticTypeHierarchy("image-viewmodel",
+                                            viewModel.getClass());
+                                }
+                            } else {
+                                diagnostic("[message-longpress-viewmodel-shape] mvvm-base=absent");
+                            }
+                        } catch (Throwable modelError) {
+                            diagnostic("[message-longpress-viewmodel-shape] skipped="
+                                    + modelError.getClass().getSimpleName());
+                        }
                         // This exact accessor is confirmed by the observed class signature.
                         // Inspect only the returned object's class metadata, never its values.
                         try {
