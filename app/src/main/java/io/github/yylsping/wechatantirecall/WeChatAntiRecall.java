@@ -913,23 +913,35 @@ public final class WeChatAntiRecall extends XposedModule {
                                             recordType != null && recordType != Object.class;
                                             recordType = recordType.getSuperclass()) {
                                         for (Field recordField : recordType.getDeclaredFields()) {
-                                            if (recordFields >= 80) break;
+                                            if (recordFields >= 100) break;
                                             if (Modifier.isStatic(recordField.getModifiers())
-                                                    || recordField.getType().isPrimitive()
-                                                    || recordField.getType() == String.class) continue;
+                                                    || recordField.getType().isPrimitive()) continue;
                                             recordFields++;
                                             try {
                                                 recordField.setAccessible(true);
                                                 Object recordRef = recordField.get(messageRecord);
-                                                info("[ChatMomentsShare][video-message-ref] field="
-                                                        + recordField.getName()
-                                                        + " declared=" + recordField.getType().getName()
-                                                        + " read=ok runtime="
-                                                        + (recordRef == null ? "null" : recordRef.getClass().getName()));
-                                                if (recordRef != null) {
-                                                    info("[ChatMomentsShare][video-message-ref-shape] field="
-                                                            + recordField.getName() + " "
-                                                            + describeClassShape(recordRef.getClass()));
+                                                String fieldName = recordField.getName();
+                                                if (recordField.getType() == String.class) {
+                                                    String value = (String) recordRef;
+                                                    info("[ChatMomentsShare][video-message-meta] field="
+                                                            + fieldName + " type=String present="
+                                                            + (value != null) + " length="
+                                                            + (value == null ? -1 : value.length()));
+                                                } else if (recordRef instanceof byte[]) {
+                                                    info("[ChatMomentsShare][video-message-meta] field="
+                                                            + fieldName + " type=byte[] present=true length="
+                                                            + ((byte[]) recordRef).length);
+                                                } else {
+                                                    info("[ChatMomentsShare][video-message-ref] field="
+                                                            + fieldName
+                                                            + " declared=" + recordField.getType().getName()
+                                                            + " read=ok runtime="
+                                                            + (recordRef == null ? "null" : recordRef.getClass().getName()));
+                                                    if (recordRef != null) {
+                                                        info("[ChatMomentsShare][video-message-ref-shape] field="
+                                                                + fieldName + " "
+                                                                + describeClassShape(recordRef.getClass()));
+                                                    }
                                                 }
                                             } catch (Throwable recordError) {
                                                 info("[ChatMomentsShare][video-message-ref-error] field="
