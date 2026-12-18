@@ -578,8 +578,23 @@ public final class ChatMomentsShare {
                                 diagnostic("[message-longpress-viewmodel-shape] class="
                                         + (viewModel == null ? "null" : viewModel.getClass().getName()));
                                 if (viewModel != null) {
+                                    Class<?> modelType = viewModel.getClass();
                                     logDiagnosticTypeHierarchy("image-viewmodel",
-                                            viewModel.getClass());
+                                            modelType);
+                                    // Inspect declared non-platform member TYPES only.
+                                    // In z61.q this should identify ob6.p without
+                                    // reading the field value or invoking its methods.
+                                    for (java.lang.reflect.Field member
+                                            : modelType.getDeclaredFields()) {
+                                        Class<?> memberType = member.getType();
+                                        if (!memberType.isPrimitive()
+                                                && !memberType.getName().startsWith("java.")
+                                                && !memberType.getName().startsWith("android.")) {
+                                            logDiagnosticTypeHierarchy(
+                                                    "image-viewmodel-member-" + member.getName(),
+                                                    memberType);
+                                        }
+                                    }
                                 }
                             } else {
                                 diagnostic("[message-longpress-viewmodel-shape] mvvm-base=absent");
