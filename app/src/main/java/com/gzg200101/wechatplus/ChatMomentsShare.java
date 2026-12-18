@@ -581,6 +581,40 @@ public final class ChatMomentsShare {
                                     Class<?> modelType = viewModel.getClass();
                                     logDiagnosticTypeHierarchy("image-viewmodel",
                                             modelType);
+                                    // Read only the runtime classes of bounded, non-static,
+                                    // non-primitive ViewModel members. This distinguishes the
+                                    // actual message/model link from UI callback wrappers
+                                    // without logging message contents, paths, or identifiers.
+                                    int vmDepth = 0;
+                                    for (Class<?> vmClass = modelType;
+                                            vmClass != null && vmClass != Object.class
+                                                    && vmDepth < 4;
+                                            vmClass = vmClass.getSuperclass(), vmDepth++) {
+                                        int vmInspected = 0;
+                                        for (java.lang.reflect.Field vmField
+                                                : vmClass.getDeclaredFields()) {
+                                            if (vmInspected++ >= 40) break;
+                                            if (java.lang.reflect.Modifier.isStatic(
+                                                    vmField.getModifiers())) continue;
+                                            Class<?> vmDeclared = vmField.getType();
+                                            if (vmDeclared.isPrimitive()) continue;
+                                            try {
+                                                vmField.setAccessible(true);
+                                                Object vmValue = vmField.get(viewModel);
+                                                diagnostic("[image-viewmodel-member] owner="
+                                                        + vmClass.getName()
+                                                        + " field=" + vmField.getName()
+                                                        + " declared=" + vmDeclared.getName()
+                                                        + " runtime=" + (vmValue == null
+                                                                ? "null" : vmValue.getClass().getName()));
+                                            } catch (Throwable vmFieldError) {
+                                                diagnostic("[image-viewmodel-member] owner="
+                                                        + vmClass.getName()
+                                                        + " field=" + vmField.getName()
+                                                        + " read=" + vmFieldError.getClass().getSimpleName());
+                                            }
+                                        }
+                                    }
                                     // Inspect declared non-platform member TYPES only.
                                     // In z61.q this should identify ob6.p without
                                     // reading the field value or invoking its methods.
