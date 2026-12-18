@@ -482,6 +482,39 @@ public final class ChatMomentsShare {
     }
 
     /**
+     * Read-only probe for the concrete chat item that receives a long-click.
+     * Emits class signatures and a bounded ancestor chain only; no message text,
+     * field values, media paths, or account data are read.
+     */
+    public static void logMessageLongPressShape(View target) {
+        if (target == null) return;
+        try {
+            StringBuilder ancestry = new StringBuilder();
+            View current = target;
+            boolean inChatItems = false;
+            for (int level = 0; current != null && level < 10; level++) {
+                String name = current.getClass().getName();
+                if (name.startsWith("com.tencent.mm.ui.chatting.viewitems.")) {
+                    inChatItems = true;
+                }
+                if (level > 0) ancestry.append(">");
+                ancestry.append(name).append("@")
+                        .append(current.getWidth()).append("x")
+                        .append(current.getHeight());
+                ViewParent parent = current.getParent();
+                current = parent instanceof View ? (View) parent : null;
+            }
+            if (!inChatItems) return;
+            diagnostic("[message-longpress] ancestry=" + ancestry);
+            diagnostic("[message-longpress-shape] target="
+                    + describeDiagnosticObjectShape(target));
+        } catch (Throwable error) {
+            diagnostic("[message-longpress] probe skipped="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    /**
      * Inject beside the native "收藏" item. Menu visibility must not depend on
      * whether the long-press receiver was the actual text view.
      */
