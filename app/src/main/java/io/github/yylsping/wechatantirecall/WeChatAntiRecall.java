@@ -777,6 +777,40 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 + i + " " + describeClassShape(arg.getClass()));
                                     }
                                 }
+                                // Read only the runtime types of the two promising model
+                                // references (callback e and state q). Never log field values,
+                                // message identifiers, paths, URLs, or media contents.
+                                Object model = chain.getArg(0);
+                                if (model != null) {
+                                    for (String fieldName : new String[]{"e", "q"}) {
+                                        try {
+                                            Field field = model.getClass().getDeclaredField(fieldName);
+                                            field.setAccessible(true);
+                                            Object nested = field.get(model);
+                                            info("[ChatMomentsShare][video-model-ref] field=" + fieldName
+                                                    + " runtime=" + (nested == null ? "null" : nested.getClass().getName()));
+                                            if (nested != null) {
+                                                info("[ChatMomentsShare][video-model-ref-shape] field="
+                                                        + fieldName + " " + describeClassShape(nested.getClass()));
+                                                if ("q".equals(fieldName)) {
+                                                    try {
+                                                        Field child = nested.getClass().getDeclaredField("g");
+                                                        child.setAccessible(true);
+                                                        Object deeper = child.get(nested);
+                                                        info("[ChatMomentsShare][video-model-ref] field=q.g runtime="
+                                                                + (deeper == null ? "null" : deeper.getClass().getName()));
+                                                        if (deeper != null) info(
+                                                                "[ChatMomentsShare][video-model-ref-shape] field=q.g "
+                                                                        + describeClassShape(deeper.getClass()));
+                                                    } catch (Throwable ignored) { }
+                                                }
+                                            }
+                                        } catch (Throwable inspectError) {
+                                            info("[ChatMomentsShare][video-model-ref] field=" + fieldName
+                                                    + " inspect=" + inspectError.getClass().getSimpleName());
+                                        }
+                                    }
+                                }
                                 Object result = chain.proceed();
                                 info("[ChatMomentsShare][video-native-bind] phase=after result="
                                         + (result == null ? "null" : result.getClass().getName()));
