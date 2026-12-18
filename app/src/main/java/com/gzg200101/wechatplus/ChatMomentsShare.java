@@ -501,6 +501,16 @@ public final class ChatMomentsShare {
                 ancestry.append(name).append("@")
                         .append(current.getWidth()).append("x")
                         .append(current.getHeight());
+                // Image-specific, read-only class-shape probe. The long-click
+                // receiver is often a child StretchFrameLayout; inspect the
+                // actual image MVVM owner and its obfuscated chat-row holder,
+                // but never read instance field values or invoke WeChat methods.
+                if ("com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
+                        .equals(name)
+                        || ("com.tencent.mm.ui.chatting.viewitems.kh".equals(name))) {
+                    diagnostic("[message-longpress-owner-shape] level=" + level
+                            + " " + describeDiagnosticObjectShape(current));
+                }
                 ViewParent parent = current.getParent();
                 current = parent instanceof View ? (View) parent : null;
             }
