@@ -361,6 +361,7 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean windowLifecycleProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean chatMomentsShareHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean bubbleBindProbeInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean mvvmSetViewModelProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean businessHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean timestampActivityHookInstalled = new AtomicBoolean(false);
     private final AtomicBoolean momentsProbeHookInstalled = new AtomicBoolean(false);
@@ -591,6 +592,7 @@ public final class WeChatAntiRecall extends XposedModule {
             ChatMomentsShare.setLogger(message -> info("[ChatMomentsShare] " + message));
             info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
             installBubbleBindProbe(hostClassLoader);
+            installMvvmSetViewModelProbe(hostClassLoader);
 
             // WeChat's custom chat list may dispatch long-press gestures without
             // reaching View.performLongClick(). Observe Activity touch dispatch
@@ -925,6 +927,56 @@ public final class WeChatAntiRecall extends XposedModule {
             info("[ChatMomentsShare] RecyclerView binding probe unavailable: "
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Read-only probe for the image MVVM binding boundary.
+     * Logs only runtime class names and caller class/method names; no values,
+     * message content, media paths, or identifiers are inspected.
+     */
+    private void installMvvmSetViewModelProbe(ClassLoader loader) {
+        if (!mvvmSetViewModelProbeInstalled.compareAndSet(false, true)) return;
+        int hooked = 0;
+        try {
+            Class<?> mvvmClass = Class.forName("com.tencent.mm.mvvm.MvvmView", false, loader);
+            Class<?> modelInterface = Class.forName("r91.p", false, loader);
+            Method setter = mvvmClass.getDeclaredMethod("setViewModel", modelInterface);
+            setter.setAccessible(true);
+            hook(setter)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.chatmoments.mvvm.setViewModel")
+                    .intercept(chain -> {
+                        Object receiver = chain.getThisObject();
+                        Object model = chain.getArg(0);
+                        String receiverName = receiver == null ? "null"
+                                : receiver.getClass().getName();
+                        String modelName = model == null ? "null"
+                                : model.getClass().getName();
+                        String caller = "unknown";
+                        try {
+                            StackTraceElement[] stack = new Throwable().getStackTrace();
+                            for (StackTraceElement frame : stack) {
+                                String className = frame.getClassName();
+                                if (className.startsWith("com.tencent.mm.")
+                                        && !className.equals(WeChatAntiRecall.class.getName())) {
+                                    caller = className + "#" + frame.getMethodName();
+                                    break;
+                                }
+                            }
+                        } catch (Throwable ignored) { }
+                        Object result = chain.proceed();
+                        info("[ChatMomentsShare][mvvm-setViewModel] receiver="
+                                + receiverName + " model=" + modelName
+                                + " caller=" + caller);
+                        return result;
+                    });
+            hooked++;
+        } catch (Throwable error) {
+            info("[ChatMomentsShare][mvvm-setViewModel] hook unavailable="
+                    + error.getClass().getSimpleName());
+            mvvmSetViewModelProbeInstalled.set(false);
+        }
+        info("[ChatMomentsShare][mvvm-setViewModel] installed hooks=" + hooked);
     }
 
     private void installWindowLifecycleProbe() {
