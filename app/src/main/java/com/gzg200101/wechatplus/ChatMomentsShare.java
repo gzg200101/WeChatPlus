@@ -761,6 +761,7 @@ public final class ChatMomentsShare {
         if (view == null || !"com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
                 .equals(view.getClass().getName())) return;
         logImageViewModelState(view, phase);
+        logImageViewModelRuntimeMembers(view, phase);
         try {
             StringBuilder hierarchy = new StringBuilder();
             Class<?> current = view.getClass();
@@ -780,6 +781,78 @@ public final class ChatMomentsShare {
             diagnostic("[image-view-interaction] phase=" + phase + " methods=" + hierarchy);
         } catch (Throwable error) {
             diagnostic("[image-view-interaction] methods-unavailable="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Focused runtime link probe for the image ViewModel. Reads only the runtime
+     * class of bounded non-static members and emits their class signatures; it
+     * never stringifies values, invokes model methods, or logs message/media data.
+     */
+    private static void logImageViewModelRuntimeMembers(View receiver, String phase) {
+        try {
+            Class<?> base = receiver.getClass();
+            java.lang.reflect.Method getter = null;
+            while (base != null && getter == null) {
+                try { getter = base.getDeclaredMethod("getViewModel"); }
+                catch (NoSuchMethodException ignored) { base = base.getSuperclass(); }
+            }
+            if (getter == null) {
+                diagnostic("[image-vm-runtime] phase=" + phase + " getter=missing");
+                return;
+            }
+            getter.setAccessible(true);
+            Object model = getter.invoke(receiver);
+            if (model == null) {
+                diagnostic("[image-vm-runtime] phase=" + phase + " model=null");
+                return;
+            }
+            Class<?> owner = model.getClass();
+            diagnostic("[image-vm-runtime] phase=" + phase + " model=" + owner.getName());
+            int depth = 0;
+            for (Class<?> type = owner; type != null && type != Object.class && depth < 3;
+                    type = type.getSuperclass(), depth++) {
+                java.lang.reflect.Field[] fields = type.getDeclaredFields();
+                int count = Math.min(fields.length, 48);
+                for (int i = 0; i < count; i++) {
+                    java.lang.reflect.Field field = fields[i];
+                    if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                            || field.getType().isPrimitive()) continue;
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(model);
+                        Class<?> runtime = value == null ? null : value.getClass();
+                        diagnostic("[image-vm-member] phase=" + phase
+                                + " owner=" + type.getName()
+                                + " field=" + field.getName()
+                                + " declared=" + field.getType().getName()
+                                + " runtime=" + (runtime == null ? "null" : runtime.getName()));
+                        if (runtime != null && !runtime.getName().startsWith("java.")
+                                && !runtime.getName().startsWith("android.")) {
+                            java.lang.reflect.Method[] methods = runtime.getDeclaredMethods();
+                            StringBuilder shape = new StringBuilder();
+                            int methodCount = Math.min(methods.length, 32);
+                            for (int m = 0; m < methodCount; m++) {
+                                if (m > 0) shape.append(",");
+                                shape.append(methods[m].getName()).append("/")
+                                        .append(methods[m].getParameterCount()).append(":")
+                                        .append(methods[m].getReturnType().getName());
+                            }
+                            diagnostic("[image-vm-member-shape] phase=" + phase
+                                    + " field=" + field.getName()
+                                    + " class=" + runtime.getName()
+                                    + " methods=" + shape);
+                        }
+                    } catch (Throwable fieldError) {
+                        diagnostic("[image-vm-member] phase=" + phase
+                                + " owner=" + type.getName() + " field=" + field.getName()
+                                + " read=" + fieldError.getClass().getSimpleName());
+                    }
+                }
+            }
+        } catch (Throwable error) {
+            diagnostic("[image-vm-runtime] phase=" + phase + " skipped="
                     + error.getClass().getSimpleName());
         }
     }
