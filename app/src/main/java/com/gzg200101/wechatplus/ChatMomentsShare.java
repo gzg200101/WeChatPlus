@@ -590,9 +590,21 @@ public final class ChatMomentsShare {
                                         if (!memberType.isPrimitive()
                                                 && !memberType.getName().startsWith("java.")
                                                 && !memberType.getName().startsWith("android.")) {
-                                            logDiagnosticTypeHierarchy(
-                                                    "image-viewmodel-member-" + member.getName(),
-                                                    memberType);
+                                            String memberLabel =
+                                                    "image-viewmodel-member-" + member.getName();
+                                            logDiagnosticTypeHierarchy(memberLabel, memberType);
+                                            // Inspect implemented interface signatures as well.
+                                            // This is class metadata only; do not invoke invoke()
+                                            // or read any field values from the wrapper instance.
+                                            Class<?>[] memberInterfaces = memberType.getInterfaces();
+                                            for (int interfaceIndex = 0;
+                                                    interfaceIndex < memberInterfaces.length
+                                                            && interfaceIndex < 8;
+                                                    interfaceIndex++) {
+                                                logDiagnosticTypeHierarchy(
+                                                        memberLabel + "-interface-" + interfaceIndex,
+                                                        memberInterfaces[interfaceIndex]);
+                                            }
                                         }
                                     }
                                 }
