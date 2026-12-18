@@ -594,6 +594,7 @@ public final class WeChatAntiRecall extends XposedModule {
             installBubbleBindProbe(hostClassLoader);
             installMvvmSetViewModelProbe(hostClassLoader);
             installImageMvvmTouchProbe(hostClassLoader);
+            installImageLongClickHandlerProbe(hostClassLoader);
             installImageMessageRecordProbe(hostClassLoader);
 
 
@@ -942,6 +943,56 @@ public final class WeChatAntiRecall extends XposedModule {
      * Observe only the image-row callbacks that receive WeChat's message record
      * (f9) together with a View. The callback is always allowed to proceed.
      */
+    /** Hook the actual image item long-click handler observed in the 3204 runtime. */
+    private void installImageLongClickHandlerProbe(ClassLoader loader) {
+        int hooked = 0;
+        try {
+            Class<?> handlerClass = Class.forName(
+                    "com.tencent.mm.ui.chatting.viewitems.m0", false, loader);
+            for (Method candidate : handlerClass.getDeclaredMethods()) {
+                if (!"onLongClick".equals(candidate.getName())
+                        || Modifier.isStatic(candidate.getModifiers())
+                        || candidate.getReturnType() != boolean.class) continue;
+                try {
+                    candidate.setAccessible(true);
+                    final String signature = candidate.toGenericString();
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.image-long-click." + hooked)
+                            .intercept(chain -> {
+                                try {
+                                    ChatMomentsShare.logImageMessageRecord(
+                                            chain.getThisObject(), "long-click-handler");
+                                    for (int i = 0; i < candidate.getParameterCount(); i++) {
+                                        Object arg = chain.getArg(i);
+                                        if (arg != null) {
+                                            ChatMomentsShare.logImageMessageRecord(
+                                                    arg, "long-click-arg-" + i);
+                                        } else {
+                                            info("[ChatMomentsShare][image-long-click] arg="
+                                                    + i + " null");
+                                        }
+                                    }
+                                } catch (Throwable probeError) {
+                                    info("[ChatMomentsShare][image-long-click] probe skipped="
+                                            + probeError.getClass().getSimpleName());
+                                }
+                                return chain.proceed();
+                            });
+                    hooked++;
+                    info("[ChatMomentsShare][image-long-click] hooked " + signature);
+                } catch (Throwable hookError) {
+                    info("[ChatMomentsShare][image-long-click] candidate skipped="
+                            + hookError.getClass().getSimpleName());
+                }
+            }
+        } catch (Throwable error) {
+            info("[ChatMomentsShare][image-long-click] unavailable="
+                    + error.getClass().getSimpleName());
+        }
+        info("[ChatMomentsShare][image-long-click] hooks=" + hooked);
+    }
+
     private void installImageMessageRecordProbe(ClassLoader loader) {
         int hooked = 0;
         try {
