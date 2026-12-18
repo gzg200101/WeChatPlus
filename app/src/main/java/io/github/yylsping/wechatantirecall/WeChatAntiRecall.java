@@ -801,6 +801,39 @@ public final class WeChatAntiRecall extends XposedModule {
                                                     info("[ChatMomentsShare][video-mvvm-ref-shape] arg="
                                                             + modelIndex + " field=" + modelField.getName()
                                                             + " " + describeClassShape(nested.getClass()));
+                                                    // Narrow, read-only second-level probe for the
+                                                    // confirmed z61.l0.q -> z61.k0.g reference.
+                                                    // Never read String values or call toString().
+                                                    if ("q".equals(modelField.getName())
+                                                            && "z61.k0".equals(nested.getClass().getName())) {
+                                                        for (Class<?> stateType = nested.getClass();
+                                                                stateType != null && stateType != Object.class;
+                                                                stateType = stateType.getSuperclass()) {
+                                                            for (Field stateField : stateType.getDeclaredFields()) {
+                                                                if (Modifier.isStatic(stateField.getModifiers())
+                                                                        || stateField.getType().isPrimitive()
+                                                                        || stateField.getType() == String.class) continue;
+                                                                try {
+                                                                    stateField.setAccessible(true);
+                                                                    Object stateRef = stateField.get(nested);
+                                                                    info("[ChatMomentsShare][video-mvvm-state-ref] arg="
+                                                                            + modelIndex + " field=q." + stateField.getName()
+                                                                            + " declared=" + stateField.getType().getName()
+                                                                            + " read=ok runtime="
+                                                                            + (stateRef == null ? "null" : stateRef.getClass().getName()));
+                                                                    if (stateRef != null) {
+                                                                        info("[ChatMomentsShare][video-mvvm-state-shape] arg="
+                                                                                + modelIndex + " field=q." + stateField.getName()
+                                                                                + " " + describeClassShape(stateRef.getClass()));
+                                                                    }
+                                                                } catch (Throwable stateError) {
+                                                                    info("[ChatMomentsShare][video-mvvm-state-error] arg="
+                                                                            + modelIndex + " field=q." + stateField.getName()
+                                                                            + " error=" + stateError.getClass().getSimpleName());
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             } catch (Throwable fieldError) {
                                                 readErrors++;
