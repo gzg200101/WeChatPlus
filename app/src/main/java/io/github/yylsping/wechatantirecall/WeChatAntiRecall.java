@@ -739,6 +739,60 @@ public final class WeChatAntiRecall extends XposedModule {
                         + videoProbeError.getClass().getSimpleName());
             }
 
+            // Inspect the native video-holder binding method. Its signature was
+            // observed on the actual video row: d(z61.l0, f9, cm5.d, Context).
+            try {
+                Class<?> videoHolderClass = Class.forName(
+                        "gp5.ac", false, hostClassLoader);
+                int videoBindHooks = 0;
+                for (Method candidate : videoHolderClass.getDeclaredMethods()) {
+                    Class<?>[] params = candidate.getParameterTypes();
+                    if (!"d".equals(candidate.getName()) || params.length != 4
+                            || !"z61.l0".equals(params[0].getName())
+                            || !"com.tencent.mm.storage.f9".equals(params[1].getName())
+                            || !"cm5.d".equals(params[2].getName())
+                            || params[3] != android.content.Context.class) {
+                        continue;
+                    }
+                    candidate.setAccessible(true);
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.video.native.bind")
+                            .intercept(chain -> {
+                                StringBuilder argTypes = new StringBuilder();
+                                for (int i = 0; i < 4; i++) {
+                                    Object arg = chain.getArg(i);
+                                    if (i > 0) argTypes.append(",");
+                                    argTypes.append(i).append("=")
+                                            .append(arg == null ? "null" : arg.getClass().getName());
+                                }
+                                info("[ChatMomentsShare][video-native-bind] phase=before"
+                                        + " receiver=" + chain.getThisObject().getClass().getName()
+                                        + " args=[" + argTypes + "]");
+                                for (int i = 0; i < 3; i++) {
+                                    Object arg = chain.getArg(i);
+                                    if (arg != null) {
+                                        info("[ChatMomentsShare][video-native-bind-shape] arg="
+                                                + i + " " + describeClassShape(arg.getClass()));
+                                    }
+                                }
+                                Object result = chain.proceed();
+                                info("[ChatMomentsShare][video-native-bind] phase=after result="
+                                        + (result == null ? "null" : result.getClass().getName()));
+                                if (result != null) {
+                                    info("[ChatMomentsShare][video-native-bind-shape] result="
+                                            + describeClassShape(result.getClass()));
+                                }
+                                return result;
+                            });
+                    videoBindHooks++;
+                }
+                info("[ChatMomentsShare] native video bind probe hooks=" + videoBindHooks);
+            } catch (Throwable videoBindProbeError) {
+                info("[ChatMomentsShare] native video bind probe unavailable: "
+                        + videoBindProbeError.getClass().getSimpleName());
+            }
+
             for (Method candidate : View.class.getDeclaredMethods()) {
                 if (!"performLongClick".equals(candidate.getName())
                         || candidate.getReturnType() != boolean.class) continue;
