@@ -837,6 +837,58 @@ public final class ChatMomentsShare {
         }
     }
 
+    /** Read-only structure probe for the a9 object returned by image handler k(). */
+    public static void logImageAttachmentModel(Object model, String phase) {
+        if (model == null) {
+            diagnostic("[image-attachment-model] phase=" + phase + " model=null");
+            return;
+        }
+        try {
+            Class<?> owner = model.getClass();
+            diagnostic("[image-attachment-model] phase=" + phase + " class=" + owner.getName());
+            int depth = 0;
+            for (Class<?> current = owner; current != null && current != Object.class
+                    && depth++ < 5; current = current.getSuperclass()) {
+                int count = 0;
+                for (java.lang.reflect.Field field : current.getDeclaredFields()) {
+                    if (count++ >= 80 || java.lang.reflect.Modifier.isStatic(
+                            field.getModifiers())) continue;
+                    String runtime = "primitive";
+                    if (!field.getType().isPrimitive()) {
+                        try {
+                            field.setAccessible(true);
+                            Object value = field.get(model);
+                            runtime = value == null ? "null" : value.getClass().getName();
+                        } catch (Throwable error) {
+                            runtime = "unreadable:" + error.getClass().getSimpleName();
+                        }
+                    }
+                    diagnostic("[image-attachment-field] phase=" + phase
+                            + " owner=" + current.getName()
+                            + " field=" + field.getName()
+                            + " declared=" + field.getType().getName()
+                            + " runtime=" + runtime);
+                }
+                int methods = 0;
+                for (java.lang.reflect.Method method : current.getDeclaredMethods()) {
+                    if (methods++ >= 100) break;
+                    StringBuilder signature = new StringBuilder(method.getName()).append("(");
+                    Class<?>[] params = method.getParameterTypes();
+                    for (int i = 0; i < params.length; i++) {
+                        if (i > 0) signature.append(",");
+                        signature.append(params[i].getName());
+                    }
+                    signature.append("):").append(method.getReturnType().getName());
+                    diagnostic("[image-attachment-method] phase=" + phase
+                            + " owner=" + current.getName() + " signature=" + signature);
+                }
+            }
+        } catch (Throwable error) {
+            diagnostic("[image-attachment-model] phase=" + phase + " skipped="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     public static void logImageMessageRecord(Object record, String phase) {
         if (record == null) {
             diagnostic("[image-message-record] phase=" + phase + " record=null");
