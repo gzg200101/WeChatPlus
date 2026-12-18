@@ -766,8 +766,9 @@ public final class WeChatAntiRecall extends XposedModule {
                                     argTypes.append(i).append("=")
                                             .append(arg == null ? "null" : arg.getClass().getName());
                                 }
+                                Object receiver = chain.getThisObject();
                                 info("[ChatMomentsShare][video-native-bind] phase=before"
-                                        + " receiver=" + chain.getThisObject().getClass().getName()
+                                        + " receiver=" + (receiver == null ? "null" : receiver.getClass().getName())
                                         + " args=[" + argTypes + "]");
                                 for (int i = 0; i < 3; i++) {
                                     Object arg = chain.getArg(i);
