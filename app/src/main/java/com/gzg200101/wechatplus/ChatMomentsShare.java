@@ -510,6 +510,20 @@ public final class ChatMomentsShare {
                         || ("com.tencent.mm.ui.chatting.viewitems.kh".equals(name))) {
                     diagnostic("[message-longpress-owner-shape] level=" + level
                             + " " + describeDiagnosticObjectShape(current));
+                    if ("com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
+                            .equals(name)) {
+                        // This exact accessor is confirmed by the observed class signature.
+                        // Inspect only the returned object's class metadata, never its values.
+                        try {
+                            java.lang.reflect.Method getter = current.getClass().getMethod("getHolder");
+                            Object holder = getter.invoke(current);
+                            diagnostic("[message-longpress-holder-shape] level=" + level
+                                    + " holder=" + describeDiagnosticObjectShape(holder));
+                        } catch (Throwable holderError) {
+                            diagnostic("[message-longpress-holder-shape] level=" + level
+                                    + " unavailable=" + holderError.getClass().getSimpleName());
+                        }
+                    }
                 }
                 ViewParent parent = current.getParent();
                 current = parent instanceof View ? (View) parent : null;
