@@ -593,6 +593,8 @@ public final class WeChatAntiRecall extends XposedModule {
             info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
             installBubbleBindProbe(hostClassLoader);
             installMvvmSetViewModelProbe(hostClassLoader);
+            installImageMvvmTouchProbe(hostClassLoader);
+
 
             // WeChat's custom chat list may dispatch long-press gestures without
             // reaching View.performLongClick(). Observe Activity touch dispatch
@@ -934,6 +936,38 @@ public final class WeChatAntiRecall extends XposedModule {
      * Logs only runtime class names and caller class/method names; no values,
      * message content, media paths, or identifiers are inspected.
      */
+    private void installImageMvvmTouchProbe(ClassLoader loader) {
+        try {
+            Class<?> imageViewClass = Class.forName(
+                    "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView",
+                    false, loader);
+            Method dispatch = imageViewClass.getMethod("dispatchTouchEvent", MotionEvent.class);
+            hook(dispatch)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .setId("wechatplus.chatmoments.image-view.touch")
+                    .intercept(chain -> {
+                        Object receiver = chain.getThisObject();
+                        Object event = chain.getArg(0);
+                        if (receiver instanceof View && event instanceof MotionEvent
+                                && Looper.myLooper() == Looper.getMainLooper()) {
+                            int action = ((MotionEvent) event).getActionMasked();
+                            if (action == MotionEvent.ACTION_DOWN
+                                    || action == MotionEvent.ACTION_UP
+                                    || action == MotionEvent.ACTION_CANCEL) {
+                                ChatMomentsShare.logImageViewInteraction(
+                                        (View) receiver, "touch-" + action);
+                            }
+                        }
+                        return chain.proceed();
+                    });
+            info("[ChatMomentsShare][image-view-touch] installed class="
+                    + imageViewClass.getName());
+        } catch (Throwable error) {
+            info("[ChatMomentsShare][image-view-touch] unavailable="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
     private void installMvvmSetViewModelProbe(ClassLoader loader) {
         if (!mvvmSetViewModelProbeInstalled.compareAndSet(false, true)) return;
         int hooked = 0;
