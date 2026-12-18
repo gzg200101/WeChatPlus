@@ -769,7 +769,7 @@ public final class ChatMomentsShare {
                 if (hierarchy.length() > 0) hierarchy.append(" <- ");
                 hierarchy.append(current.getName()).append("{");
                 int count = 0;
-                for (Method method : current.getDeclaredMethods()) {
+                for (java.lang.reflect.Method method : current.getDeclaredMethods()) {
                     if (count++ >= 32) break;
                     if (hierarchy.charAt(hierarchy.length() - 1) != '{') hierarchy.append(",");
                     hierarchy.append(method.getName()).append("/").append(method.getParameterCount());
