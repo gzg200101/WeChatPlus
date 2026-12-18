@@ -714,6 +714,49 @@ public final class ChatMomentsShare {
     }
 
     /**
+     * Read-only snapshot at the image MVVM binding boundary. Logs only field names,
+     * declared types and runtime class names; never logs values or invokes model code.
+     */
+    public static void logImageViewModelBinding(Object receiver, Object model) {
+        if (receiver == null || model == null
+                || !"com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
+                        .equals(receiver.getClass().getName())) return;
+        try {
+            Class<?> type = model.getClass();
+            diagnostic("[image-binding-model] receiver=" + receiver.getClass().getName()
+                    + " model=" + type.getName() + " shape="
+                    + describeDiagnosticObjectShape(model));
+            int depth = 0;
+            for (Class<?> current = type; current != null && current != Object.class
+                    && depth < 4; current = current.getSuperclass(), depth++) {
+                java.lang.reflect.Field[] fields = current.getDeclaredFields();
+                int count = Math.min(fields.length, 32);
+                for (int i = 0; i < count; i++) {
+                    java.lang.reflect.Field field = fields[i];
+                    if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                            || field.getType().isPrimitive()) continue;
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(model);
+                        diagnostic("[image-binding-member] owner=" + current.getName()
+                                + " field=" + field.getName()
+                                + " declared=" + field.getType().getName()
+                                + " runtime=" + (value == null ? "null"
+                                        : value.getClass().getName()));
+                    } catch (Throwable error) {
+                        diagnostic("[image-binding-member] owner=" + current.getName()
+                                + " field=" + field.getName() + " read="
+                                + error.getClass().getSimpleName());
+                    }
+                }
+            }
+        } catch (Throwable error) {
+            diagnostic("[image-binding-model] skipped="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    /**
      * Inject beside the native "收藏" item. Menu visibility must not depend on
      * whether the long-press receiver was the actual text view.
      */
