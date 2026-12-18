@@ -624,6 +624,41 @@ public final class ChatMomentsShare {
                                     + " holder=" + describeDiagnosticObjectShape(holder));
                             if (holder != null) {
                                 logDiagnosticTypeHierarchy("image-holder", holder.getClass());
+                                // Focused runtime link probe: report only the runtime class
+                                // of non-null holder members. Never stringify values, read
+                                // strings, or traverse arbitrary object graphs.
+                                Class<?> holderType = holder.getClass();
+                                int holderDepth = 0;
+                                for (Class<?> holderClass = holderType;
+                                        holderClass != null && holderClass != Object.class
+                                                && holderDepth < 5;
+                                        holderClass = holderClass.getSuperclass(), holderDepth++) {
+                                    java.lang.reflect.Field[] holderFields =
+                                            holderClass.getDeclaredFields();
+                                    int inspected = 0;
+                                    for (java.lang.reflect.Field holderField : holderFields) {
+                                        if (inspected++ >= 48) break;
+                                        if (java.lang.reflect.Modifier.isStatic(
+                                                holderField.getModifiers())) continue;
+                                        Class<?> declaredType = holderField.getType();
+                                        if (declaredType.isPrimitive()) continue;
+                                        try {
+                                            holderField.setAccessible(true);
+                                            Object memberValue = holderField.get(holder);
+                                            diagnostic("[image-holder-member] owner="
+                                                    + holderClass.getName()
+                                                    + " field=" + holderField.getName()
+                                                    + " declared=" + declaredType.getName()
+                                                    + " runtime=" + (memberValue == null
+                                                            ? "null" : memberValue.getClass().getName()));
+                                        } catch (Throwable memberError) {
+                                            diagnostic("[image-holder-member] owner="
+                                                    + holderClass.getName()
+                                                    + " field=" + holderField.getName()
+                                                    + " read=" + memberError.getClass().getSimpleName());
+                                        }
+                                    }
+                                }
                             }
                         } catch (Throwable holderError) {
                             diagnostic("[message-longpress-holder-shape] level=" + level
