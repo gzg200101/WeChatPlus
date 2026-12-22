@@ -523,6 +523,29 @@ public final class WeChatAntiRecall extends XposedModule {
         return out.append("}").toString();
     }
 
+    /** Full method signatures for the small f9 model only; never invokes methods. */
+    private static String describeMethodSignatures(Class<?> type) {
+        if (type == null) return "none";
+        StringBuilder out = new StringBuilder();
+        try {
+            java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+            for (int i = 0; i < methods.length; i++) {
+                if (i > 0) out.append(",");
+                java.lang.reflect.Method method = methods[i];
+                out.append(method.getName()).append("(");
+                Class<?>[] params = method.getParameterTypes();
+                for (int p = 0; p < params.length; p++) {
+                    if (p > 0) out.append("|");
+                    out.append(params[p].getName());
+                }
+                out.append("):").append(method.getReturnType().getName());
+            }
+        } catch (Throwable error) {
+            out.append("unavailable:").append(error.getClass().getSimpleName());
+        }
+        return out.toString();
+    }
+
     /** Read-only class/dimension summary of a view and its ancestors. */
     private static String describeViewPath(View view, int maxDepth) {
         StringBuilder out = new StringBuilder();
@@ -769,6 +792,8 @@ public final class WeChatAntiRecall extends XposedModule {
                                                     + itemTag.getClass().getName()
                                                     + " getter=c()"
                                                     + " model=" + describeClassShape(
+                                                            model == null ? null : model.getClass())
+                                                    + " methodsFull=" + describeMethodSignatures(
                                                             model == null ? null : model.getClass()));
                                             // Inspect only the runtime types of the three object
                                             // relations exposed by f9. Never log their values.
