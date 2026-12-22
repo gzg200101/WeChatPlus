@@ -747,6 +747,36 @@ public final class WeChatAntiRecall extends XposedModule {
                                             }
                                         }
                                     }
+                                    // The image holder's StretchFrameLayout carries the
+                                    // WeChat item tag (vs). Probe its zero-arg c() getter
+                                    // and report only the returned model's class signature.
+                                    try {
+                                        View itemContainer = null;
+                                        for (Field member : getterHolder.getClass().getDeclaredFields()) {
+                                            if (!View.class.isAssignableFrom(member.getType())) continue;
+                                            if (!"b".equals(member.getName())) continue;
+                                            member.setAccessible(true);
+                                            Object value = member.get(getterHolder);
+                                            if (value instanceof View) itemContainer = (View) value;
+                                            break;
+                                        }
+                                        Object itemTag = itemContainer == null ? null : itemContainer.getTag();
+                                        if (itemTag != null) {
+                                            Method modelGetter = itemTag.getClass().getDeclaredMethod("c");
+                                            modelGetter.setAccessible(true);
+                                            Object model = modelGetter.invoke(itemTag);
+                                            info("[ChatMomentsShare][image-item-model] tag="
+                                                    + itemTag.getClass().getName()
+                                                    + " getter=c()"
+                                                    + " model=" + describeClassShape(
+                                                            model == null ? null : model.getClass()));
+                                        } else {
+                                            info("[ChatMomentsShare][image-item-model] item tag unavailable");
+                                        }
+                                    } catch (Throwable modelProbeError) {
+                                        info("[ChatMomentsShare][image-item-model] probe="
+                                                + modelProbeError.getClass().getSimpleName());
+                                    }
                                     ChatMomentsShare.logVideoAncestorShapes(target);
                                 }
                             } catch (Throwable probeError) {
