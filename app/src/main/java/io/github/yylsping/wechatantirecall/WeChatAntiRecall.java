@@ -666,28 +666,36 @@ public final class WeChatAntiRecall extends XposedModule {
                             try {
                                 Object receiver = chain.getThisObject();
                                 Object event = chain.getArg(0);
-                                if (receiver instanceof View && event instanceof MotionEvent
+                                if (receiver != null && receiver.getClass() == imageViewClass
+                                        && receiver instanceof View && event instanceof MotionEvent
                                         && ((MotionEvent) event).getActionMasked()
                                                 == MotionEvent.ACTION_DOWN
                                         && Looper.myLooper() == Looper.getMainLooper()) {
                                     View target = (View) receiver;
-                                    Object holder = null;
+                                    Object getterHolder = null;
+                                    Object fieldHolder = null;
                                     try {
                                         Method getHolder = imageViewClass.getMethod("getHolder");
-                                        holder = getHolder.invoke(receiver);
-                                    } catch (Throwable ignored) { }
-                                    Class<?> modelClass = null;
+                                        getterHolder = getHolder.invoke(receiver);
+                                    } catch (Throwable error) {
+                                        info("[ChatMomentsShare][image-view-probe] getHolder failed="
+                                                + error.getClass().getSimpleName());
+                                    }
                                     try {
-                                        Field modelField = imageViewClass.getDeclaredField("h");
-                                        modelField.setAccessible(true);
-                                        Object model = modelField.get(receiver);
-                                        modelClass = model == null ? null : model.getClass();
-                                    } catch (Throwable ignored) { }
+                                        Field holderField = imageViewClass.getDeclaredField("f");
+                                        holderField.setAccessible(true);
+                                        fieldHolder = holderField.get(receiver);
+                                    } catch (Throwable error) {
+                                        info("[ChatMomentsShare][image-view-probe] field f read failed="
+                                                + error.getClass().getSimpleName());
+                                    }
                                     info("[ChatMomentsShare][image-view-probe] ACTION_DOWN"
                                             + " view=" + describeClassShape(imageViewClass)
-                                            + " holder=" + describeClassShape(
-                                                    holder == null ? null : holder.getClass())
-                                            + " model=" + describeClassShape(modelClass)
+                                            + " getterHolder=" + describeClassShape(
+                                                    getterHolder == null ? null : getterHolder.getClass())
+                                            + " fieldF=" + describeClassShape(
+                                                    fieldHolder == null ? null : fieldHolder.getClass())
+                                            + " getterSameAsField=" + (getterHolder == fieldHolder)
                                             + " size=" + target.getWidth() + "x"
                                             + target.getHeight());
                                     ChatMomentsShare.logVideoAncestorShapes(target);
