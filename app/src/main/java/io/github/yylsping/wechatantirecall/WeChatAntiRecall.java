@@ -698,6 +698,36 @@ public final class WeChatAntiRecall extends XposedModule {
                                             + " getterSameAsField=" + (getterHolder == fieldHolder)
                                             + " size=" + target.getWidth() + "x"
                                             + target.getHeight());
+                                    // Read only View-typed holder members and report runtime
+                                    // class/tag/parent signatures. Never read tag values.
+                                    if (getterHolder != null) {
+                                        for (Field member : getterHolder.getClass().getDeclaredFields()) {
+                                            if (!View.class.isAssignableFrom(member.getType())) continue;
+                                            try {
+                                                member.setAccessible(true);
+                                                Object child = member.get(getterHolder);
+                                                if (child instanceof View) {
+                                                    View childView = (View) child;
+                                                    Object childTag = childView.getTag();
+                                                    info("[ChatMomentsShare][image-holder-view] field="
+                                                            + member.getName()
+                                                            + " class=" + childView.getClass().getName()
+                                                            + " size=" + childView.getWidth() + "x"
+                                                            + childView.getHeight()
+                                                            + " tagClass=" + (childTag == null ? "null"
+                                                                    : childTag.getClass().getName())
+                                                            + " path=" + describeViewPath(childView, 6));
+                                                } else {
+                                                    info("[ChatMomentsShare][image-holder-view] field="
+                                                            + member.getName() + " value=null");
+                                                }
+                                            } catch (Throwable error) {
+                                                info("[ChatMomentsShare][image-holder-view] field="
+                                                        + member.getName() + " read="
+                                                        + error.getClass().getSimpleName());
+                                            }
+                                        }
+                                    }
                                     ChatMomentsShare.logVideoAncestorShapes(target);
                                 }
                             } catch (Throwable probeError) {
