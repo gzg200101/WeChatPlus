@@ -523,6 +523,23 @@ public final class WeChatAntiRecall extends XposedModule {
         return out.append("}").toString();
     }
 
+    /** Read-only class/dimension summary of a view and its ancestors. */
+    private static String describeViewPath(View view, int maxDepth) {
+        StringBuilder out = new StringBuilder();
+        View current = view;
+        int depth = 0;
+        while (current != null && depth < maxDepth) {
+            if (depth > 0) out.append(" <- ");
+            out.append(current.getClass().getName())
+                    .append("(").append(current.getWidth()).append("x")
+                    .append(current.getHeight()).append(")");
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+            depth++;
+        }
+        return out.toString();
+    }
+
     /**
      * Read-only 3204 probe: records the PopupWindow anchor view hierarchy shape.
      * It does not cache message text, alter the popup, or install share actions.
