@@ -870,10 +870,27 @@ public final class WeChatAntiRecall extends XposedModule {
                                                             model == null ? null : model.getClass())
                                                     + " methodsFull=" + describeMethodSignatures(
                                                             model == null ? null : model.getClass()));
-                                            // Inspect only the runtime types of the three object
-                                            // relations exposed by f9. Never log their values.
+                                            // Inspect the additional u2 relation discovered in the
+                                            // complete f9 field list. Never log message text or paths.
                                             if (model != null) {
-                                                for (String relationName : new String[]{"r2", "s2", "t2"}) {
+                                                for (String stringFieldName : new String[]{"A2", "x2", "y2", "z2"}) {
+                                                    try {
+                                                        Field stringField = model.getClass()
+                                                                .getDeclaredField(stringFieldName);
+                                                        stringField.setAccessible(true);
+                                                        Object stringValue = stringField.get(model);
+                                                        info("[ChatMomentsShare][image-model-string-field] field="
+                                                                + stringFieldName
+                                                                + " null=" + (stringValue == null)
+                                                                + " length=" + (stringValue instanceof String
+                                                                        ? ((String) stringValue).length() : -1));
+                                                    } catch (Throwable stringFieldError) {
+                                                        info("[ChatMomentsShare][image-model-string-field] field="
+                                                                + stringFieldName + " probe="
+                                                                + stringFieldError.getClass().getSimpleName());
+                                                    }
+                                                }
+                                                for (String relationName : new String[]{"r2", "s2", "t2", "u2"}) {
                                                     try {
                                                         Field relation = model.getClass()
                                                                 .getDeclaredField(relationName);
@@ -884,10 +901,9 @@ public final class WeChatAntiRecall extends XposedModule {
                                                                 + " declared=" + relation.getType().getName()
                                                                 + " runtime=" + (related == null ? "null"
                                                                         : describeClassShape(related.getClass())));
-                                                        // The r2 relation resolves to a quote-related
-                                                        // object on this build. Report only the runtime
-                                                        // classes of its direct object members.
-                                                        if ("r2".equals(relationName) && related != null) {
+                                                        // r2 is quote-related; only inspect u2's direct
+                                                        // non-text member types as a possible media relation.
+                                                        if ("u2".equals(relationName) && related != null) {
                                                             for (Field nested : related.getClass().getDeclaredFields()) {
                                                                 if (nested.getType().isPrimitive()
                                                                         || nested.getType().equals(String.class)) {
@@ -896,13 +912,13 @@ public final class WeChatAntiRecall extends XposedModule {
                                                                 try {
                                                                     nested.setAccessible(true);
                                                                     Object nestedValue = nested.get(related);
-                                                                    info("[ChatMomentsShare][image-model-nested] parent=r2"
+                                                                    info("[ChatMomentsShare][image-model-nested] parent=u2"
                                                                             + " field=" + nested.getName()
                                                                             + " declared=" + nested.getType().getName()
                                                                             + " runtime=" + (nestedValue == null ? "null"
                                                                                     : describeClassShape(nestedValue.getClass())));
                                                                 } catch (Throwable nestedError) {
-                                                                    info("[ChatMomentsShare][image-model-nested] parent=r2"
+                                                                    info("[ChatMomentsShare][image-model-nested] parent=u2"
                                                                             + " field=" + nested.getName()
                                                                             + " probe=" + nestedError.getClass().getSimpleName());
                                                                 }
