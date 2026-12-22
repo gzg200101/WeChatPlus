@@ -733,6 +733,8 @@ public final class WeChatAntiRecall extends XposedModule {
                                                             + childView.getHeight()
                                                             + " tagClass=" + (childTag == null ? "null"
                                                                     : childTag.getClass().getName())
+                                                            + " tagShape=" + (childTag == null ? "null"
+                                                                    : describeClassShape(childTag.getClass()))
                                                             + " path=" + describeViewPath(childView, 6));
                                                 } else {
                                                     info("[ChatMomentsShare][image-holder-view] field="
