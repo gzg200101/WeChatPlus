@@ -784,6 +784,30 @@ public final class WeChatAntiRecall extends XposedModule {
                                                                 + " declared=" + relation.getType().getName()
                                                                 + " runtime=" + (related == null ? "null"
                                                                         : describeClassShape(related.getClass())));
+                                                        // The r2 relation resolves to a quote-related
+                                                        // object on this build. Report only the runtime
+                                                        // classes of its direct object members.
+                                                        if ("r2".equals(relationName) && related != null) {
+                                                            for (Field nested : related.getClass().getDeclaredFields()) {
+                                                                if (nested.getType().isPrimitive()
+                                                                        || nested.getType().equals(String.class)) {
+                                                                    continue;
+                                                                }
+                                                                try {
+                                                                    nested.setAccessible(true);
+                                                                    Object nestedValue = nested.get(related);
+                                                                    info("[ChatMomentsShare][image-model-nested] parent=r2"
+                                                                            + " field=" + nested.getName()
+                                                                            + " declared=" + nested.getType().getName()
+                                                                            + " runtime=" + (nestedValue == null ? "null"
+                                                                                    : describeClassShape(nestedValue.getClass())));
+                                                                } catch (Throwable nestedError) {
+                                                                    info("[ChatMomentsShare][image-model-nested] parent=r2"
+                                                                            + " field=" + nested.getName()
+                                                                            + " probe=" + nestedError.getClass().getSimpleName());
+                                                                }
+                                                            }
+                                                        }
                                                     } catch (Throwable relationError) {
                                                         info("[ChatMomentsShare][image-model-relation] field="
                                                                 + relationName + " probe="
