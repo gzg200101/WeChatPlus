@@ -770,6 +770,27 @@ public final class WeChatAntiRecall extends XposedModule {
                                                     + " getter=c()"
                                                     + " model=" + describeClassShape(
                                                             model == null ? null : model.getClass()));
+                                            // Inspect only the runtime types of the three object
+                                            // relations exposed by f9. Never log their values.
+                                            if (model != null) {
+                                                for (String relationName : new String[]{"r2", "s2", "t2"}) {
+                                                    try {
+                                                        Field relation = model.getClass()
+                                                                .getDeclaredField(relationName);
+                                                        relation.setAccessible(true);
+                                                        Object related = relation.get(model);
+                                                        info("[ChatMomentsShare][image-model-relation] field="
+                                                                + relationName
+                                                                + " declared=" + relation.getType().getName()
+                                                                + " runtime=" + (related == null ? "null"
+                                                                        : describeClassShape(related.getClass())));
+                                                    } catch (Throwable relationError) {
+                                                        info("[ChatMomentsShare][image-model-relation] field="
+                                                                + relationName + " probe="
+                                                                + relationError.getClass().getSimpleName());
+                                                    }
+                                                }
+                                            }
                                         } else {
                                             info("[ChatMomentsShare][image-item-model] item tag unavailable");
                                         }
