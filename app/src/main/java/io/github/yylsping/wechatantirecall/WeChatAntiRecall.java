@@ -651,6 +651,59 @@ public final class WeChatAntiRecall extends XposedModule {
                         + bubbleTouchError.getClass().getSimpleName());
             }
 
+            // Read-only image message view probe, kept separate from text sharing.
+            // It records holder/model type signatures without reading message contents or file paths.
+            try {
+                Class<?> imageViewClass = Class.forName(
+                        "com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView",
+                        false, hostClassLoader);
+                Method imageDispatch = imageViewClass.getMethod(
+                        "dispatchTouchEvent", MotionEvent.class);
+                hook(imageDispatch)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.image-view.probe")
+                        .intercept(chain -> {
+                            try {
+                                Object receiver = chain.getThisObject();
+                                Object event = chain.getArg(0);
+                                if (receiver instanceof View && event instanceof MotionEvent
+                                        && ((MotionEvent) event).getActionMasked()
+                                                == MotionEvent.ACTION_DOWN
+                                        && Looper.myLooper() == Looper.getMainLooper()) {
+                                    View target = (View) receiver;
+                                    Object holder = null;
+                                    try {
+                                        Method getHolder = imageViewClass.getMethod("getHolder");
+                                        holder = getHolder.invoke(receiver);
+                                    } catch (Throwable ignored) { }
+                                    Class<?> modelClass = null;
+                                    try {
+                                        Field modelField = imageViewClass.getDeclaredField("h");
+                                        modelField.setAccessible(true);
+                                        Object model = modelField.get(receiver);
+                                        modelClass = model == null ? null : model.getClass();
+                                    } catch (Throwable ignored) { }
+                                    info("[ChatMomentsShare][image-view-probe] ACTION_DOWN"
+                                            + " view=" + describeClassShape(imageViewClass)
+                                            + " holder=" + describeClassShape(
+                                                    holder == null ? null : holder.getClass())
+                                            + " model=" + describeClassShape(modelClass)
+                                            + " size=" + target.getWidth() + "x"
+                                            + target.getHeight());
+                                    ChatMomentsShare.logVideoAncestorShapes(target);
+                                }
+                            } catch (Throwable probeError) {
+                                info("[ChatMomentsShare][image-view-probe] skipped="
+                                        + probeError.getClass().getSimpleName());
+                            }
+                            return chain.proceed();
+                        });
+                info("[ChatMomentsShare] exact ChattingImgMvvmView probe installed");
+            } catch (Throwable imageProbeError) {
+                info("[ChatMomentsShare] image view probe unavailable: "
+                        + imageProbeError.getClass().getSimpleName());
+            }
+
             // Target the concrete video message view observed in WeChat 8.0.80.
             // This bypasses Activity-level hit testing, which is unreliable when
             // WeChat's taskbar/multitask container applies view transforms.
