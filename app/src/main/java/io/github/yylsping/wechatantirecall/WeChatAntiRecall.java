@@ -664,6 +664,81 @@ public final class WeChatAntiRecall extends XposedModule {
                         + touchHookError.getClass().getSimpleName());
             }
 
+            // Fallback read-only probe on the actual image container. Some WeChat builds
+            // dispatch touch events to the nested StretchFrameLayout without reaching the
+            // ChattingImgMvvmView override above. Only inspect containers under image views.
+            try {
+                Class<?> imageContainerClass = Class.forName(
+                        "com.tencent.mm.view.StretchFrameLayout", false, hostClassLoader);
+                Method containerDispatch = imageContainerClass.getMethod(
+                        "dispatchTouchEvent", MotionEvent.class);
+                hook(containerDispatch)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chatmoments.image-container.probe")
+                        .intercept(chain -> {
+                            try {
+                                Object receiver = chain.getThisObject();
+                                Object event = chain.getArg(0);
+                                if (receiver instanceof View && event instanceof MotionEvent
+                                        && receiver.getClass() == imageContainerClass
+                                        && ((MotionEvent) event).getActionMasked()
+                                                == MotionEvent.ACTION_DOWN
+                                        && Looper.myLooper() == Looper.getMainLooper()) {
+                                    View container = (View) receiver;
+                                    View ancestor = container;
+                                    boolean underImageView = false;
+                                    StringBuilder parents = new StringBuilder();
+                                    for (int depth = 0; depth < 8 && ancestor != null; depth++) {
+                                        if (depth > 0) parents.append(">");
+                                        parents.append(ancestor.getClass().getName());
+                                        if ("com.tencent.mm.ui.chatting.viewitems.mvvmview.ChattingImgMvvmView"
+                                                .equals(ancestor.getClass().getName())) {
+                                            underImageView = true;
+                                            break;
+                                        }
+                                        Object parent = ancestor.getParent();
+                                        ancestor = parent instanceof View ? (View) parent : null;
+                                    }
+                                    if (underImageView) {
+                                        Object itemTag = container.getTag();
+                                        info("[ChatMomentsShare][image-container-probe] ACTION_DOWN"
+                                                + " size=" + container.getWidth() + "x"
+                                                + container.getHeight()
+                                                + " tag=" + (itemTag == null ? "null"
+                                                        : itemTag.getClass().getName())
+                                                + " parents=" + parents);
+                                        if (itemTag != null) {
+                                            try {
+                                                Method modelGetter = itemTag.getClass()
+                                                        .getDeclaredMethod("c");
+                                                modelGetter.setAccessible(true);
+                                                Object model = modelGetter.invoke(itemTag);
+                                                info("[ChatMomentsShare][image-container-model]"
+                                                        + " tag=" + itemTag.getClass().getName()
+                                                        + " getter=c()"
+                                                        + " model=" + describeClassShape(
+                                                                model == null ? null : model.getClass())
+                                                        + " methodsFull=" + describeMethodSignatures(
+                                                                model == null ? null : model.getClass()));
+                                            } catch (Throwable modelError) {
+                                                info("[ChatMomentsShare][image-container-model] probe="
+                                                        + modelError.getClass().getSimpleName());
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (Throwable probeError) {
+                                info("[ChatMomentsShare][image-container-probe] skipped="
+                                        + probeError.getClass().getSimpleName());
+                            }
+                            return chain.proceed();
+                        });
+                info("[ChatMomentsShare] image container fallback probe installed");
+            } catch (Throwable imageContainerHookError) {
+                info("[ChatMomentsShare] image container fallback probe unavailable: "
+                        + imageContainerHookError.getClass().getSimpleName());
+            }
+
             // Capture on the actual WeChat message text widget, rather than
             // reverse-hit-testing the whole Activity hierarchy.
             try {
