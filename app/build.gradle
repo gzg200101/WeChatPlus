@@ -9,8 +9,8 @@ android {
     defaultConfig {
         applicationId 'com.gzg200101.wechatplus'
         applicationIdSuffix '.dev'
-        versionCode 3
-        versionName '1.1.0-dev'
+        versionCode 4
+        versionName '1.1.1-dev'
         minSdk 27
         targetSdk 35
     }
