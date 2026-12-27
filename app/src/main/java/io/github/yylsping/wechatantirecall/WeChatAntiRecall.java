@@ -796,7 +796,13 @@ public final class WeChatAntiRecall extends XposedModule {
                 try { method = data.getMethodInstance(loader); }
                 catch (Throwable ignored) { continue; }
                 Class<?>[] p = method.getParameterTypes();
-                if (!"onCreateContextMenu".equals(method.getName())
+                // WCX's locator scopes the hook to the native SNS context-menu owner.
+                // On the user's WeChat 8.0.80 build, the verified owner is listener.h1.
+                // Restricting this hook to that creator prevents parallel creators from
+                // injecting a second identical Moments entry.
+                if (!"com.tencent.mm.plugin.sns.ui.listener.h1".equals(
+                                method.getDeclaringClass().getName())
+                        || !"onCreateContextMenu".equals(method.getName())
                         || method.getReturnType() != void.class || p.length != 3
                         || !android.view.ContextMenu.class.isAssignableFrom(p[0])
                         || !View.class.isAssignableFrom(p[1])
