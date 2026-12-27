@@ -1042,10 +1042,10 @@ public final class WeChatAntiRecall extends XposedModule {
                                     for (Class<?> c = menu.getClass(); c != null && c != Object.class && addItem == null;
                                             c = c.getSuperclass()) {
                                         for (Method candidate : c.getDeclaredMethods()) {
-                                            Class<?>[] p = candidate.getParameterTypes();
-                                            if (p.length == 3 && (p[0] == int.class || p[0] == Integer.class)
-                                                    && CharSequence.class.isAssignableFrom(p[1])
-                                                    && android.graphics.drawable.Drawable.class.isAssignableFrom(p[2])
+                                            Class<?>[] candidateParams = candidate.getParameterTypes();
+                                            if (candidateParams.length == 3 && (candidateParams[0] == int.class || candidateParams[0] == Integer.class)
+                                                    && CharSequence.class.isAssignableFrom(candidateParams[1])
+                                                    && android.graphics.drawable.Drawable.class.isAssignableFrom(candidateParams[2])
                                                     && MenuItem.class.isAssignableFrom(candidate.getReturnType())) {
                                                 candidate.setAccessible(true);
                                                 addItem = candidate;
