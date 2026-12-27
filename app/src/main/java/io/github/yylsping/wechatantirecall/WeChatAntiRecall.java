@@ -3489,7 +3489,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                             || values.containsKey("roomdata"))) {
                                         return chain.proceed();
                                     }
-                                    String groupId = groupIdFromUpdate(chain, values);
+                                    String groupId = groupIdFromUpdate(chain.getArg(2), chain.getArg(3), values);
                                     if (groupId.isEmpty() || !groupId.endsWith("@chatroom")) {
                                         return chain.proceed();
                                     }
@@ -3545,16 +3545,13 @@ public final class WeChatAntiRecall extends XposedModule {
                 && (p.length == 4 || p[4] == int.class);
     }
 
-    private String groupIdFromUpdate(
-            XposedInterface.Chain chain, ContentValues values) {
+    private String groupIdFromUpdate(Object where, Object args, ContentValues values) {
         try {
             String value = values.getAsString("chatroomname");
             if (value != null && value.endsWith("@chatroom")) return value.trim();
         } catch (Throwable ignored) {
         }
         try {
-            Object where = chain.getArg(2);
-            Object args = chain.getArg(3);
             if (where instanceof String
                     && ((String) where).toLowerCase(java.util.Locale.ROOT).contains("chatroomname")
                     && args instanceof String[]
