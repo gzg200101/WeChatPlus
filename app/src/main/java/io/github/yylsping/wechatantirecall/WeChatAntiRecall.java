@@ -890,6 +890,39 @@ public final class WeChatAntiRecall extends XposedModule {
                                                                 + stringFieldError.getClass().getSimpleName());
                                                     }
                                                 }
+                                                // Enumerate every String/CharSequence member on the live f9 model.
+                                                // Report only shape metadata (length/path-like/extension), never the value.
+                                                for (Field candidate : model.getClass().getDeclaredFields()) {
+                                                    Class<?> candidateType = candidate.getType();
+                                                    if (!String.class.isAssignableFrom(candidateType)
+                                                            && !CharSequence.class.isAssignableFrom(candidateType)) {
+                                                        continue;
+                                                    }
+                                                    try {
+                                                        candidate.setAccessible(true);
+                                                        Object rawValue = candidate.get(model);
+                                                        String candidateValue = rawValue == null ? null : rawValue.toString();
+                                                        String lowerValue = candidateValue == null
+                                                                ? "" : candidateValue.toLowerCase(java.util.Locale.ROOT);
+                                                        String extension = "none";
+                                                        int dot = lowerValue.lastIndexOf('.');
+                                                        if (dot >= 0 && lowerValue.length() - dot <= 6) {
+                                                            extension = lowerValue.substring(dot);
+                                                        }
+                                                        info("[ChatMomentsShare][image-model-string-scan] field="
+                                                                + candidate.getName()
+                                                                + " null=" + (candidateValue == null)
+                                                                + " length=" + (candidateValue == null ? -1 : candidateValue.length())
+                                                                + " pathLike=" + (candidateValue != null
+                                                                        && (candidateValue.contains("/") || candidateValue.contains("\\\\")
+                                                                                || lowerValue.startsWith("file:")))
+                                                                + " extension=" + extension);
+                                                    } catch (Throwable scanError) {
+                                                        info("[ChatMomentsShare][image-model-string-scan] field="
+                                                                + candidate.getName() + " probe="
+                                                                + scanError.getClass().getSimpleName());
+                                                    }
+                                                }
                                                 for (String relationName : new String[]{"r2", "s2", "t2", "u2"}) {
                                                     try {
                                                         Field relation = model.getClass()
