@@ -280,227 +280,13 @@ public final class ChatMomentsShare {
                     + " model=" + type.getName()
                     + " msgIdGetter=" + hasNoArgMethod(type, "getMsgId")
                     + " typeGetter=" + hasNoArgMethod(type, "getType"));
-            if ("image".equals(selectedNativeKind)
-                    && "com.tencent.mm.storage.f9".equals(type.getName())) {
-                logImageMessageIdentity(message);
-                logImageMessageClassShape(type);
-            }
+            // Keep the exact native message object from the pressed image row.
+            // Media resolution is performed from this object; do not re-query
+            // the message table using the old, mismatched k4(talker, id) route.
         } catch (Throwable error) {
             diagnostic("[native-message] capture failed kind="
                     + error.getClass().getSimpleName());
         }
-    }
-
-    /**
-     * Read-only structural probe for the 8.0.80 message model hierarchy.
-     * Emits member signatures only (never field values, message text or paths).
-     * Numeric zero-argument methods and primitive numeric fields are included
-     * because obfuscated server-message identifiers may not have descriptive names.
-     */
-    private static void logImageMessageClassShape(Class<?> start) {
-        try {
-            Class<?> current = start;
-            int depth = 0;
-            int emitted = 0;
-            while (current != null && current != Object.class && depth < 6) {
-                StringBuilder line = new StringBuilder();
-                line.append("[image-class-shape] depth=").append(depth)
-                        .append(" class=").append(current.getName());
-                java.lang.reflect.Field[] fields = current.getDeclaredFields();
-                for (java.lang.reflect.Field field : fields) {
-                    if (emitted >= 90) break;
-                    Class<?> ft = field.getType();
-                    if (ft.isPrimitive() || field.getName().toLowerCase(java.util.Locale.ROOT)
-                            .matches(".*(msg|svr|server|id).*")) {
-                        line.append(" field=").append(field.getName())
-                                .append(":").append(ft.getName());
-                        emitted++;
-                    }
-                }
-                diagnostic(line.toString());
-                line.setLength(0);
-                line.append("[image-class-methods] depth=").append(depth)
-                        .append(" class=").append(current.getName());
-                java.lang.reflect.Method[] methods = current.getDeclaredMethods();
-                for (java.lang.reflect.Method method : methods) {
-                    if (emitted >= 90) break;
-                    if (method.getParameterTypes().length == 0) {
-                        Class<?> rt = method.getReturnType();
-                        String name = method.getName().toLowerCase(java.util.Locale.ROOT);
-                        if (rt == long.class || rt == int.class || rt == Long.class
-                                || rt == Integer.class || name.matches(".*(msg|svr|server|id).*")) {
-                            line.append(" method=").append(method.getName())
-                                    .append("():").append(rt.getName());
-                            emitted++;
-                        }
-                    }
-                }
-                diagnostic(line.toString());
-                current = current.getSuperclass();
-                depth++;
-                if (emitted >= 90) break;
-            }
-        } catch (Throwable error) {
-            diagnostic("[image-class-shape] failed="
-                    + error.getClass().getSimpleName());
-        }
-    }
-
-    /**
-     * Reads the verified inherited server-message-ID field from the native message.
-     * The value is used only for the native message-store lookup and is never logged.
-     */
-    private static Object readLongFieldInHierarchy(Object target, String fieldName) {
-        if (target == null || fieldName == null) return null;
-        Class<?> current = target.getClass();
-        while (current != null && current != Object.class) {
-            try {
-                java.lang.reflect.Field field = current.getDeclaredField(fieldName);
-                if (field.getType() != long.class && field.getType() != Long.class) return null;
-                field.setAccessible(true);
-                Object value = field.get(target);
-                return value instanceof Number && ((Number) value).longValue() > 0L
-                        ? value : null;
-            } catch (NoSuchFieldException ignored) {
-                current = current.getSuperclass();
-            } catch (Throwable error) {
-                diagnostic("[image-message-identity] serverIdFieldRead="
-                        + error.getClass().getSimpleName());
-                return null;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Focused 8.0.80 (3204) read-only check using the message accessors already
-     * mapped by the anti-recall compatibility layer: j() content and P0() talker.
-     * Only structural metadata is logged; message text, talker and file paths are not.
-     */
-    private static void logImageMessageIdentity(Object message) {
-        try {
-            Class<?> type = message.getClass();
-            Object msgId = invokeNoArg(message, "getMsgId");
-            Object msgSvrId = readLongFieldInHierarchy(message, "field_msgSvrId");
-            Object msgType = invokeNoArg(message, "getType");
-            Object talker = invokeNoArg(message, "P0");
-            Object content = invokeNoArg(message, "j");
-            String body = content instanceof String ? (String) content : null;
-            diagnostic("[image-message-identity] msgIdPresent="
-                    + (msgId instanceof Number && ((Number) msgId).longValue() > 0)
-                    + " msgSvrIdPresent=" + (msgSvrId instanceof Number
-                            && ((Number) msgSvrId).longValue() > 0)
-                    + " msgType=" + (msgType instanceof Number
-                            ? ((Number) msgType).intValue() : -1)
-                    + " talkerPresent=" + (talker instanceof String
-                            && !((String) talker).isEmpty())
-                    + " contentType=" + (content == null ? "null"
-                            : content.getClass().getName())
-                    + " contentLength=" + (body == null ? -1 : body.length())
-                    + " xmlImgTag=" + (body != null
-                            && body.toLowerCase(java.util.Locale.ROOT).contains("<img"))
-                    + " xmlImgPathAttr=" + (body != null
-                            && body.toLowerCase(java.util.Locale.ROOT).contains("imgpath")));
-            if (msgId instanceof Number && msgSvrId instanceof Number
-                    && talker instanceof String
-                    && ((Number) msgId).longValue() > 0
-                    && ((Number) msgSvrId).longValue() > 0
-                    && !((String) talker).isEmpty()) {
-                probeImageMessageStore(type.getClassLoader(), (String) talker,
-                        ((Number) msgId).longValue(), ((Number) msgSvrId).longValue());
-            } else {
-                diagnostic("[image-store-lookup] skipped serverIdPresent="
-                        + (msgSvrId instanceof Number
-                                && ((Number) msgSvrId).longValue() > 0)
-                        + " talkerPresent=" + (talker instanceof String
-                                && !((String) talker).isEmpty()));
-            }
-        } catch (Throwable error) {
-            diagnostic("[image-message-identity] read failed="
-                    + error.getClass().getSimpleName());
-        }
-    }
-
-    /**
-     * Read-only 8.0.80 (3204) lookup using the same verified storage mapping
-     * used by the anti-recall compatibility layer:
-     * c61.h9.b().v() -> com.tencent.mm.storage.g9.k4(talker, msgId).
-     * Only result metadata is logged; message text and media paths are never emitted.
-     */
-    private static void probeImageMessageStore(
-            ClassLoader loader, String talker, long localMsgId, long serverMsgId) {
-        try {
-            Class<?> coreClass = Class.forName("c61.h9", false, loader);
-            java.lang.reflect.Method getCore = findNoArgMethod(coreClass, "b");
-            Object core = getCore.invoke(null);
-            if (core == null) {
-                diagnostic("[image-store-lookup] core=null");
-                return;
-            }
-            java.lang.reflect.Method getStorage = findNoArgMethod(core.getClass(), "v");
-            Object storage = getStorage.invoke(core);
-            if (storage == null) {
-                diagnostic("[image-store-lookup] storage=null");
-                return;
-            }
-            Class<?> storageClass = Class.forName(
-                    "com.tencent.mm.storage.g9", false, loader);
-            java.lang.reflect.Method findMessage = storageClass.getDeclaredMethod(
-                    "k4", String.class, long.class);
-            findMessage.setAccessible(true);
-            // k4(talker, msgId) expects the local database msgId, not msgSvrId.
-            Object stored = findMessage.invoke(storage, talker, localMsgId);
-            if (stored == null) {
-                diagnostic("[image-store-lookup] found=false");
-                return;
-            }
-            Object storedId = invokeNoArg(stored, "getMsgId");
-            Object storedSvrId = readLongFieldInHierarchy(stored, "field_msgSvrId");
-            Object storedType = invokeNoArg(stored, "getType");
-            Object storedTalker = invokeNoArg(stored, "P0");
-            Object storedContent = invokeNoArg(stored, "j");
-            String storedBody = storedContent instanceof String
-                    ? (String) storedContent : null;
-            diagnostic("[image-store-lookup] found=true model="
-                    + stored.getClass().getName()
-                    + " idMatch=" + (storedId instanceof Number
-                            && ((Number) storedId).longValue() == localMsgId)
-                    + " serverIdMatch=" + (storedSvrId instanceof Number
-                            && ((Number) storedSvrId).longValue() == serverMsgId)
-                    + " type=" + (storedType instanceof Number
-                            ? ((Number) storedType).intValue() : -1)
-                    + " talkerMatch=" + (storedTalker instanceof String
-                            && talker.equals(storedTalker))
-                    + " contentLength=" + (storedBody == null ? -1 : storedBody.length()));
-        } catch (Throwable error) {
-            diagnostic("[image-store-lookup] failed="
-                    + error.getClass().getSimpleName());
-        }
-    }
-
-    private static java.lang.reflect.Method findNoArgMethod(
-            Class<?> type, String name) throws NoSuchMethodException {
-        for (Class<?> current = type; current != null && current != Object.class;
-                current = current.getSuperclass()) {
-            try {
-                java.lang.reflect.Method method = current.getDeclaredMethod(name);
-                method.setAccessible(true);
-                return method;
-            } catch (NoSuchMethodException ignored) { }
-        }
-        throw new NoSuchMethodException(type.getName() + "#" + name);
-    }
-
-    private static Object invokeNoArg(Object target, String name) throws Exception {
-        for (Class<?> current = target.getClass(); current != null && current != Object.class;
-                current = current.getSuperclass()) {
-            try {
-                java.lang.reflect.Method method = current.getDeclaredMethod(name);
-                method.setAccessible(true);
-                return method.invoke(target);
-            } catch (NoSuchMethodException ignored) { }
-        }
-        return null;
     }
 
     private static boolean hasNoArgMethod(Class<?> type, String name) {
@@ -576,6 +362,9 @@ public final class ChatMomentsShare {
                 diagnostic("touch ACTION_DOWN hit=MMNeat7extView textLength=0");
                 return;
             }
+            selectedNativeMessage = null;
+            selectedNativeKind = null;
+            selectedNativeAt = 0L;
             selectedValue = value;
             selectedAt = SystemClock.uptimeMillis();
             diagnostic("touch ACTION_DOWN cached=true textLength=" + value.length()
@@ -613,6 +402,9 @@ public final class ChatMomentsShare {
                         + " textLength=0");
                 return;
             }
+            selectedNativeMessage = null;
+            selectedNativeKind = null;
+            selectedNativeAt = 0L;
             selectedValue = value;
             selectedAt = SystemClock.uptimeMillis();
             diagnostic("bubble ACTION_DOWN cached=true textLength=" + value.length()
@@ -776,9 +568,12 @@ public final class ChatMomentsShare {
                 String directValue = readBubbleText(source);
                 if (directValue != null && !directValue.trim().isEmpty()) {
                     String value = directValue.trim();
+                    selectedNativeMessage = null;
+                    selectedNativeKind = null;
+                    selectedNativeAt = 0L;
                     selectedValue = value;
                     selectedAt = SystemClock.uptimeMillis();
-                    diagnostic("message text cached via=" + via
+                    diagnostic("message text cached via= + via
                             + "-direct-bubble view=" + source.getClass().getName()
                             + " length=" + value.length());
                 } else {
@@ -994,8 +789,60 @@ public final class ChatMomentsShare {
         return null;
     }
 
+    /** Resolve the pressed native image model using the same DexKit/VFS route as wcx. */
+    private static void shareSelectedImage(View root, Object nativeMessage) {
+        try {
+            String path = ChatImagePathResolver.resolve(
+                    root.getContext(), nativeMessage.getClass().getClassLoader(), nativeMessage);
+            if (path == null || path.isEmpty()) {
+                diagnostic("[image-share] native image resolver returned no readable file");
+                toast(root, "图片原图尚未准备好，请先打开图片再长按分享");
+                return;
+            }
+            java.io.File image = new java.io.File(path);
+            if (!image.isFile() || image.length() <= 0L) {
+                diagnostic("[image-share] resolved image file unavailable");
+                toast(root, "图片文件暂不可用，请先打开图片再试");
+                return;
+            }
+            Intent intent = new Intent();
+            intent.setClassName("com.tencent.mm",
+                    "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
+            intent.putStringArrayListExtra("sns_kemdia_path_list",
+                    new java.util.ArrayList<>(java.util.Collections.singletonList(
+                            image.getAbsolutePath())));
+            Context context = root.getContext();
+            Context launchContext = context;
+            while (launchContext instanceof ContextWrapper
+                    && !(launchContext instanceof Activity)) {
+                Context next = ((ContextWrapper) launchContext).getBaseContext();
+                if (next == launchContext) break;
+                launchContext = next;
+            }
+            if (launchContext instanceof Activity) {
+                ((Activity) launchContext).startActivity(intent);
+            } else {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+            diagnostic("[image-share] native Moments editor launch requested bytes="
+                    + image.length());
+        } catch (Throwable error) {
+            diagnostic("[image-share] launch failed kind="
+                    + error.getClass().getSimpleName());
+            toast(root, "暂时无法打开微信朋友圈编辑页");
+        }
+    }
+
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
+        Object nativeMessage = selectedNativeMessage;
+        long mediaAgeMs = selectedNativeAt == 0L
+                ? -1L : SystemClock.uptimeMillis() - selectedNativeAt;
+        if ("image".equals(selectedNativeKind) && nativeMessage != null
+                && mediaAgeMs >= 0L && mediaAgeMs <= 30000L) {
+            shareSelectedImage(root, nativeMessage);
+            return;
+        }
         String text = selectedValue;
         long ageMs = selectedAt == 0L ? -1L : SystemClock.uptimeMillis() - selectedAt;
         if (text == null || text.trim().isEmpty() || ageMs < 0L || ageMs > 30000L) {
