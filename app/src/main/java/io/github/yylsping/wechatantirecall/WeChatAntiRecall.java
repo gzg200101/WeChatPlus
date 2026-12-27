@@ -753,6 +753,70 @@ public final class WeChatAntiRecall extends XposedModule {
             info("[ChatMomentsShare] diagnostic logger connected to LSPosed stream");
             installBubbleBindProbe(hostClassLoader);
 
+            // WeChat 8.0.80 video row tag gp5.ac binds the real f9 message
+            // through d(z61.l0, f9, cm5.d, Context). Capture that argument
+            // at bind time instead of trying to recover it from the MVVM child View.
+            try {
+                Class<?> itemTagClass = Class.forName("gp5.ac", false, hostClassLoader);
+                Class<?> nativeMessageClass = Class.forName(
+                        "com.tencent.mm.storage.f9", false, hostClassLoader);
+                int bindHooks = 0;
+                for (Method candidate : itemTagClass.getDeclaredMethods()) {
+                    Class<?>[] parameters = candidate.getParameterTypes();
+                    if (!"d".equals(candidate.getName()) || parameters.length != 4
+                            || parameters[1] != nativeMessageClass
+                            || !parameters[0].getName().equals("z61.l0")
+                            || !parameters[2].getName().equals("cm5.d")
+                            || parameters[3] != Context.class) {
+                        continue;
+                    }
+                    candidate.setAccessible(true);
+                    hook(candidate)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.video-message-bind")
+                            .intercept(chain -> {
+                                try {
+                                    Object[] arguments = chain.getArgs();
+                                    Object message = arguments != null && arguments.length > 1
+                                            ? arguments[1] : null;
+                                    if (message != null
+                                            && nativeMessageClass.isInstance(message)) {
+                                        Object rawType = null;
+                                        try {
+                                            Method getType = nativeMessageClass.getMethod("getType");
+                                            rawType = getType.invoke(message);
+                                        } catch (Throwable ignored) {
+                                            try {
+                                                Field typeField = nativeMessageClass.getDeclaredField("field_type");
+                                                typeField.setAccessible(true);
+                                                rawType = typeField.get(message);
+                                            } catch (Throwable ignoredAgain) {
+                                            }
+                                        }
+                                        int messageType = rawType instanceof Number
+                                                ? ((Number) rawType).intValue() : -1;
+                                        if (messageType == 43 || messageType == 62) {
+                                            ChatMomentsShare.captureNativeMessage(message, "video");
+                                            info("[ChatMomentsShare][video-message-bind] captured"
+                                                    + " model=" + message.getClass().getName()
+                                                    + " type=" + messageType);
+                                        }
+                                    }
+                                } catch (Throwable captureError) {
+                                    info("[ChatMomentsShare][video-message-bind] capture failed: "
+                                            + captureError.getClass().getSimpleName());
+                                }
+                                return chain.proceed();
+                            });
+                    bindHooks++;
+                }
+                info("[ChatMomentsShare][video-message-bind] hooks=" + bindHooks
+                        + " tagClass=" + itemTagClass.getName());
+            } catch (Throwable bindHookError) {
+                info("[ChatMomentsShare][video-message-bind] unavailable: "
+                        + bindHookError.getClass().getSimpleName());
+            }
+
             // WeChat's custom chat list may dispatch long-press gestures without
             // reaching View.performLongClick(). Observe Activity touch dispatch
             // before WeChat handles it, and cache only the visible text bubble
