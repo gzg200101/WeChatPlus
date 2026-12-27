@@ -280,10 +280,58 @@ public final class ChatMomentsShare {
                     + " model=" + type.getName()
                     + " msgIdGetter=" + hasNoArgMethod(type, "getMsgId")
                     + " typeGetter=" + hasNoArgMethod(type, "getType"));
+            if ("image".equals(selectedNativeKind)
+                    && "com.tencent.mm.storage.f9".equals(type.getName())) {
+                logImageMessageIdentity(message);
+            }
         } catch (Throwable error) {
             diagnostic("[native-message] capture failed kind="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Focused 8.0.80 (3204) read-only check using the message accessors already
+     * mapped by the anti-recall compatibility layer: j() content and P0() talker.
+     * Only structural metadata is logged; message text, talker and file paths are not.
+     */
+    private static void logImageMessageIdentity(Object message) {
+        try {
+            Class<?> type = message.getClass();
+            Object msgId = invokeNoArg(message, "getMsgId");
+            Object msgType = invokeNoArg(message, "getType");
+            Object talker = invokeNoArg(message, "P0");
+            Object content = invokeNoArg(message, "j");
+            String body = content instanceof String ? (String) content : null;
+            diagnostic("[image-message-identity] msgIdPresent="
+                    + (msgId instanceof Number && ((Number) msgId).longValue() > 0)
+                    + " msgType=" + (msgType instanceof Number
+                            ? ((Number) msgType).intValue() : -1)
+                    + " talkerPresent=" + (talker instanceof String
+                            && !((String) talker).isEmpty())
+                    + " contentType=" + (content == null ? "null"
+                            : content.getClass().getName())
+                    + " contentLength=" + (body == null ? -1 : body.length())
+                    + " xmlImgTag=" + (body != null
+                            && body.toLowerCase(java.util.Locale.ROOT).contains("<img"))
+                    + " xmlImgPathAttr=" + (body != null
+                            && body.toLowerCase(java.util.Locale.ROOT).contains("imgpath")));
+        } catch (Throwable error) {
+            diagnostic("[image-message-identity] read failed="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    private static Object invokeNoArg(Object target, String name) throws Exception {
+        for (Class<?> current = target.getClass(); current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            try {
+                java.lang.reflect.Method method = current.getDeclaredMethod(name);
+                method.setAccessible(true);
+                return method.invoke(target);
+            } catch (NoSuchMethodException ignored) { }
+        }
+        return null;
     }
 
     private static boolean hasNoArgMethod(Class<?> type, String name) {
