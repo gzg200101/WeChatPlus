@@ -169,7 +169,7 @@ final class ChatVideoPathResolver {
             String resolved = (String) result;
             ChatMomentsShare.resolverDiagnostic("[video-resolver] path method returned len=" + resolved.length()
                     + " directFile=" + new File(resolved).isFile());
-            return materialize(context, loader, resolved, token);
+            return materialize(context, pathMethod.getDeclaringClass().getClassLoader(), resolved, token);
         } catch (Throwable error) {
             ChatMomentsShare.resolverDiagnostic("[video-resolver] path method exception="
                     + error.getClass().getSimpleName());
@@ -272,10 +272,9 @@ final class ChatVideoPathResolver {
     private static Object serviceInstance(Class<?> owner) {
         Method getter = serviceGetterMethod;
         if (getter != null) {
-            try {
-                Object service = getter.invoke(null, owner);
-                if (owner.isInstance(service)) return service;
-            } catch (Throwable ignored) { }
+            Object service = serviceInstanceByClass(getter, owner, owner,
+                    new java.util.HashSet<Class<?>>());
+            if (service != null) return service;
         }
         Method fallback = ownerGetterMethod;
         if (fallback != null) {
@@ -285,6 +284,34 @@ final class ChatVideoPathResolver {
             } catch (Throwable ignored) { }
         }
         return null;
+    }
+
+    // Port of WCX WeChatInternalServices: service containers may register the
+    // implementation under an interface or superclass, not the obfuscated
+    // concrete owner class returned by DexKit.
+    private static Object serviceInstanceByClass(Method getter, Class<?> owner,
+                                                  Class<?> candidate,
+                                                  java.util.Set<Class<?>> visited) {
+        if (candidate == null || candidate == Object.class || !visited.add(candidate)) return null;
+        Object direct = invokeServiceGetter(getter, candidate, owner);
+        if (direct != null) return direct;
+        for (Class<?> itf : candidate.getInterfaces()) {
+            Object fromInterface = serviceInstanceByClass(getter, owner, itf, visited);
+            if (fromInterface != null) return fromInterface;
+        }
+        return serviceInstanceByClass(getter, owner, candidate.getSuperclass(), visited);
+    }
+
+    private static Object invokeServiceGetter(Method getter, Class<?> serviceClass, Class<?> owner) {
+        try {
+            if (!Modifier.isStatic(getter.getModifiers())
+                    || getter.getParameterTypes().length != 1
+                    || getter.getParameterTypes()[0] != Class.class) return null;
+            Object value = getter.invoke(null, serviceClass);
+            return owner.isInstance(value) ? value : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static String materialize(Context context, ClassLoader loader, String path, String token) {
@@ -321,6 +348,17 @@ final class ChatVideoPathResolver {
         for (String name : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
             try {
                 Class<?> type = Class.forName(name, false, loader);
+                int inputStreamMethods = 0;
+                for (Method candidate : type.getDeclaredMethods()) {
+                    if (Modifier.isStatic(candidate.getModifiers())
+                            && candidate.getReturnType() == InputStream.class
+                            && candidate.getParameterTypes().length == 1
+                            && candidate.getParameterTypes()[0] == String.class) {
+                        inputStreamMethods++;
+                    }
+                }
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS class="
+                        + name + " loaded=true inputStreamStringMethods=" + inputStreamMethods);
                 for (String methodName : new String[]{"E", "F"}) {
                     try {
                         Method method = type.getDeclaredMethod(methodName, String.class);
@@ -342,7 +380,10 @@ final class ChatVideoPathResolver {
                         if (value instanceof InputStream) return (InputStream) value;
                     } catch (Throwable ignored) { }
                 }
-            } catch (Throwable ignored) { }
+            } catch (Throwable error) {
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS class="
+                        + name + " unavailable=" + error.getClass().getSimpleName());
+            }
         }
         return null;
     }
