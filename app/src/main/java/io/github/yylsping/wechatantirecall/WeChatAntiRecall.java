@@ -1267,6 +1267,14 @@ public final class WeChatAntiRecall extends XposedModule {
                                             Method modelGetter = itemTag.getClass().getDeclaredMethod("c");
                                             modelGetter.setAccessible(true);
                                             Object model = modelGetter.invoke(itemTag);
+                                            // The exact ChattingImgMvvmView holder exposes the
+                                            // real f9 message through itemTag.c(). Capture it here:
+                                            // the zero-sized nested container does not reliably
+                                            // receive ACTION_DOWN on this WeChat build.
+                                            if (model != null) {
+                                                ChatMomentsShare.captureNativeMessage(model, "image");
+                                                info("[ChatMomentsShare][image-item-model] native f9 message captured");
+                                            }
                                             info("[ChatMomentsShare][image-item-model] tag="
                                                     + itemTag.getClass().getName()
                                                     + " getter=c()"
