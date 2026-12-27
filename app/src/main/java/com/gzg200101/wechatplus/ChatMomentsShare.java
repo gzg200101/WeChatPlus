@@ -316,10 +316,82 @@ public final class ChatMomentsShare {
                             && body.toLowerCase(java.util.Locale.ROOT).contains("<img"))
                     + " xmlImgPathAttr=" + (body != null
                             && body.toLowerCase(java.util.Locale.ROOT).contains("imgpath")));
+            if (msgId instanceof Number && talker instanceof String
+                    && ((Number) msgId).longValue() > 0
+                    && !((String) talker).isEmpty()) {
+                probeImageMessageStore(type.getClassLoader(),
+                        (String) talker, ((Number) msgId).longValue());
+            }
         } catch (Throwable error) {
             diagnostic("[image-message-identity] read failed="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Read-only 8.0.80 (3204) lookup using the same verified storage mapping
+     * used by the anti-recall compatibility layer:
+     * c61.h9.b().v() -> com.tencent.mm.storage.g9.k4(talker, msgId).
+     * Only result metadata is logged; message text and media paths are never emitted.
+     */
+    private static void probeImageMessageStore(
+            ClassLoader loader, String talker, long msgId) {
+        try {
+            Class<?> coreClass = Class.forName("c61.h9", false, loader);
+            java.lang.reflect.Method getCore = findNoArgMethod(coreClass, "b");
+            Object core = getCore.invoke(null);
+            if (core == null) {
+                diagnostic("[image-store-lookup] core=null");
+                return;
+            }
+            java.lang.reflect.Method getStorage = findNoArgMethod(core.getClass(), "v");
+            Object storage = getStorage.invoke(core);
+            if (storage == null) {
+                diagnostic("[image-store-lookup] storage=null");
+                return;
+            }
+            Class<?> storageClass = Class.forName(
+                    "com.tencent.mm.storage.g9", false, loader);
+            java.lang.reflect.Method findMessage = storageClass.getDeclaredMethod(
+                    "k4", String.class, long.class);
+            findMessage.setAccessible(true);
+            Object stored = findMessage.invoke(storage, talker, msgId);
+            if (stored == null) {
+                diagnostic("[image-store-lookup] found=false");
+                return;
+            }
+            Object storedId = invokeNoArg(stored, "getMsgId");
+            Object storedType = invokeNoArg(stored, "getType");
+            Object storedTalker = invokeNoArg(stored, "P0");
+            Object storedContent = invokeNoArg(stored, "j");
+            String storedBody = storedContent instanceof String
+                    ? (String) storedContent : null;
+            diagnostic("[image-store-lookup] found=true model="
+                    + stored.getClass().getName()
+                    + " idMatch=" + (storedId instanceof Number
+                            && ((Number) storedId).longValue() == msgId)
+                    + " type=" + (storedType instanceof Number
+                            ? ((Number) storedType).intValue() : -1)
+                    + " talkerMatch=" + (storedTalker instanceof String
+                            && talker.equals(storedTalker))
+                    + " contentLength=" + (storedBody == null ? -1 : storedBody.length()));
+        } catch (Throwable error) {
+            diagnostic("[image-store-lookup] failed="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    private static java.lang.reflect.Method findNoArgMethod(
+            Class<?> type, String name) throws NoSuchMethodException {
+        for (Class<?> current = type; current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            try {
+                java.lang.reflect.Method method = current.getDeclaredMethod(name);
+                method.setAccessible(true);
+                return method;
+            } catch (NoSuchMethodException ignored) { }
+        }
+        throw new NoSuchMethodException(type.getName() + "#" + name);
     }
 
     private static Object invokeNoArg(Object target, String name) throws Exception {
