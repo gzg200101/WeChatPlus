@@ -713,6 +713,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                                         .getDeclaredMethod("c");
                                                 modelGetter.setAccessible(true);
                                                 Object model = modelGetter.invoke(itemTag);
+                                                ChatMomentsShare.captureNativeMessage(model, "image");
                                                 info("[ChatMomentsShare][image-container-model]"
                                                         + " tag=" + itemTag.getClass().getName()
                                                         + " getter=c()"
@@ -1110,6 +1111,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                         Field modelField = videoViewClass.getDeclaredField("h");
                                         modelField.setAccessible(true);
                                         Object model = modelField.get(receiver);
+                                        ChatMomentsShare.captureNativeMessage(model, "video");
                                         modelClass = model == null ? null : model.getClass();
                                     } catch (Throwable modelError) {
                                         info("[ChatMomentsShare][video-model] field inspection failed: "
