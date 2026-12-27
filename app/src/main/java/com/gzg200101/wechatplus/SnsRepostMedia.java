@@ -197,10 +197,6 @@ public final class SnsRepostMedia {
     private String resolveImage(Object media, int index) throws Exception {
         String id = mediaId(media);
         if (id == null || id.isEmpty()) throw new IllegalStateException("图片媒体ID为空");
-        String root = (String) snsRoot.invoke(null);
-        String dir = (String) mediaDirectory.invoke(null, root, id);
-        String name = (String) bigImageName.invoke(null, media);
-        if (dir == null || name == null) return null;
         String path = null;
         try {
             String root = snsRoot == null ? null : (String) snsRoot.invoke(null);
