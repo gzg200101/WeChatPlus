@@ -1,5 +1,7 @@
 package io.github.yylsping.wechatantirecall;
 
+import com.gzg200101.wechatplus.SnsRepostMedia;
+
 import android.app.Application;
 import android.app.Activity;
 import com.gzg200101.wechatplus.ChatTimestamp;
