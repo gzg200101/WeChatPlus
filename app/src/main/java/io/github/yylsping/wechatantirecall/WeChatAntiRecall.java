@@ -9,6 +9,7 @@ import com.gzg200101.wechatplus.ChatMomentsShare;
 import com.gzg200101.wechatplus.SnsRepostMedia;
 import android.content.Context;
 import android.content.ContentValues;
+import android.database.Cursor;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
@@ -43,6 +44,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.WeakHashMap;
 import java.util.Map;
@@ -363,6 +367,8 @@ public final class WeChatAntiRecall extends XposedModule {
     private static final int CACHE_LIMIT = 512;
 
     private final AtomicBoolean attachHookInstalled = new AtomicBoolean(false);
+    private final AtomicBoolean groupMemberMonitorInstalled = new AtomicBoolean(false);
+    private final BoundedSet<String> groupMemberNoticeKeys = new BoundedSet<>(256);
     private final AtomicBoolean windowLifecycleProbeInstalled = new AtomicBoolean(false);
     private final AtomicBoolean chatMomentsShareHooksInstalled = new AtomicBoolean(false);
     private final AtomicBoolean bubbleBindProbeInstalled = new AtomicBoolean(false);
@@ -2445,6 +2451,7 @@ public final class WeChatAntiRecall extends XposedModule {
             hookNativeLocatorSpan(cache);
             hookSystemMessageRenderer(cache);
             hookRevokeHandler(cache);
+            installGroupMemberChangeMonitor(loader);
             if (versionCode == 3204L) {
                 // Reuse the existing, narrowly filtered SnsInfo deletion-update guard.
                 // Keep unrelated Moments/ad hooks disabled and preserve the working
@@ -3442,6 +3449,392 @@ public final class WeChatAntiRecall extends XposedModule {
         } catch (Throwable error) {
             timestampActivityHookInstalled.set(false);
             failure("exact message time hierarchy observer unavailable", error);
+        }
+    }
+
+
+    /**
+     * Monitors the real chatroom table update path used by WeChat 8.0.80.
+     * We snapshot the row immediately before and after the same SQLite update,
+     * so no speculative member-list polling or startup sync can create notices.
+     * The hook is isolated: if WCDB is unavailable, existing features continue.
+     */
+    private void installGroupMemberChangeMonitor(ClassLoader loader) {
+        if (!groupMemberMonitorInstalled.compareAndSet(false, true)) return;
+        try {
+            Class<?> databaseClass = Class.forName(
+                    "com.tencent.wcdb.database.SQLiteDatabase", false, loader);
+            int installed = 0;
+            for (Class<?> current = databaseClass;
+                    current != null && current != Object.class;
+                    current = current.getSuperclass()) {
+                for (Method method : current.getDeclaredMethods()) {
+                    if (!isChatroomUpdateMethod(method)) continue;
+                    method.setAccessible(true);
+                    try {
+                        hook(method)
+                                .setPriority(XposedInterface.PRIORITY_LOWEST)
+                                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                                .setId("wechatplus.group-member-change."
+                                        + method.getName() + "." + method.getParameterCount())
+                                .intercept(chain -> {
+                                    String table = (String) chain.getArg(0);
+                                    if (table == null || !"chatroom".equalsIgnoreCase(table)) {
+                                        return chain.proceed();
+                                    }
+                                    ContentValues values = (ContentValues) chain.getArg(1);
+                                    if (values == null
+                                            || !(values.containsKey("memberlist")
+                                            || values.containsKey("displayname")
+                                            || values.containsKey("roomdata"))) {
+                                        return chain.proceed();
+                                    }
+                                    String groupId = groupIdFromUpdate(chain, values);
+                                    if (groupId.isEmpty() || !groupId.endsWith("@chatroom")) {
+                                        return chain.proceed();
+                                    }
+                                    GroupChatSnapshot before = readGroupSnapshot(
+                                            chain.getThisObject(), groupId);
+                                    Object result = chain.proceed();
+                                    if (result instanceof Number
+                                            && ((Number) result).intValue() > 0
+                                            && before != null) {
+                                        try {
+                                            GroupChatSnapshot after = readGroupSnapshot(
+                                                    chain.getThisObject(), groupId);
+                                            if (after != null) {
+                                                handleGroupChatroomSnapshotChange(
+                                                        groupId, before, after);
+                                            }
+                                        } catch (Throwable error) {
+                                            failure("[GroupMemberNotice] after-update compare failed "
+                                                    + groupId, error);
+                                        }
+                                    }
+                                    return result;
+                                });
+                        installed++;
+                        info("[GroupMemberNotice] hooked " + method.toGenericString());
+                    } catch (Throwable error) {
+                        failure("[GroupMemberNotice] hook failed " + method.toGenericString(), error);
+                    }
+                }
+            }
+            if (installed == 0) {
+                groupMemberMonitorInstalled.set(false);
+                info("[GroupMemberNotice] no compatible WCDB update method found");
+            } else {
+                info("[GroupMemberNotice] monitor installed; updateHooks=" + installed);
+            }
+        } catch (Throwable error) {
+            groupMemberMonitorInstalled.set(false);
+            failure("[GroupMemberNotice] monitor unavailable; other features unchanged", error);
+        }
+    }
+
+    private boolean isChatroomUpdateMethod(Method method) {
+        if (method == null || method.getReturnType() != int.class) return false;
+        String name = method.getName();
+        if (!"update".equals(name) && !"updateWithOnConflict".equals(name)) return false;
+        Class<?>[] p = method.getParameterTypes();
+        return (p.length == 4 || p.length == 5)
+                && p[0] == String.class
+                && ContentValues.class.isAssignableFrom(p[1])
+                && p[2] == String.class
+                && p[3] == String[].class
+                && (p.length == 4 || p[4] == int.class);
+    }
+
+    private String groupIdFromUpdate(
+            XposedInterface.Chain chain, ContentValues values) {
+        try {
+            String value = values.getAsString("chatroomname");
+            if (value != null && value.endsWith("@chatroom")) return value.trim();
+        } catch (Throwable ignored) {
+        }
+        try {
+            Object where = chain.getArg(2);
+            Object args = chain.getArg(3);
+            if (where instanceof String
+                    && ((String) where).toLowerCase(java.util.Locale.ROOT).contains("chatroomname")
+                    && args instanceof String[]
+                    && ((String[]) args).length > 0) {
+                return ((String[]) args)[0].trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private GroupChatSnapshot readGroupSnapshot(Object database, String groupId)
+            throws Throwable {
+        Method rawQuery = findGroupRawQuery(database.getClass());
+        if (rawQuery == null) {
+            info("[GroupMemberNotice] rawQuery method missing on "
+                    + database.getClass().getName());
+            return null;
+        }
+        Cursor cursor = null;
+        try {
+            try {
+                Object value = invoke(rawQuery, database,
+                        "SELECT memberlist, displayname, roomdata FROM chatroom "
+                                + "WHERE chatroomname=? LIMIT 1",
+                        new String[]{groupId});
+                if (value instanceof Cursor) cursor = (Cursor) value;
+            } catch (Throwable withRoomDataError) {
+                Object value = invoke(rawQuery, database,
+                        "SELECT memberlist, displayname FROM chatroom "
+                                + "WHERE chatroomname=? LIMIT 1",
+                        new String[]{groupId});
+                if (value instanceof Cursor) cursor = (Cursor) value;
+            }
+            if (cursor == null || !cursor.moveToFirst()) return null;
+            int memberIndex = cursor.getColumnIndex("memberlist");
+            int displayIndex = cursor.getColumnIndex("displayname");
+            int roomDataIndex = cursor.getColumnIndex("roomdata");
+            String memberList = memberIndex >= 0 ? cursor.getString(memberIndex) : "";
+            String displayNames = displayIndex >= 0 ? cursor.getString(displayIndex) : "";
+            byte[] roomData = roomDataIndex >= 0 ? cursor.getBlob(roomDataIndex) : null;
+            Set<String> members = parseGroupMemberIds(memberList);
+            if (members.isEmpty()) return null;
+            Map<String, String> names = parseRoomDataNames(roomData);
+            Map<String, String> displayFallback = parseAlignedDisplayNames(
+                    members, displayNames);
+            for (Map.Entry<String, String> entry : displayFallback.entrySet()) {
+                if (!names.containsKey(entry.getKey()) || names.get(entry.getKey()).isEmpty()) {
+                    names.put(entry.getKey(), entry.getValue());
+                }
+            }
+            return new GroupChatSnapshot(members, names);
+        } finally {
+            if (cursor != null) {
+                try { cursor.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private Method findGroupRawQuery(Class<?> type) {
+        for (Class<?> current = type; current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            for (Method method : current.getDeclaredMethods()) {
+                Class<?>[] p = method.getParameterTypes();
+                if (method.getName().equals("rawQuery")
+                        && Cursor.class.isAssignableFrom(method.getReturnType())
+                        && p.length == 2 && p[0] == String.class && p[1] == String[].class) {
+                    method.setAccessible(true);
+                    return method;
+                }
+            }
+        }
+        return null;
+    }
+
+    private Set<String> parseGroupMemberIds(String memberList) {
+        Set<String> result = new LinkedHashSet<>();
+        if (memberList == null || memberList.trim().isEmpty()) return result;
+        for (String member : memberList.split(";", -1)) {
+            String value = member.trim();
+            if (!value.isEmpty() && !value.endsWith("@chatroom")) result.add(value);
+        }
+        return result;
+    }
+
+    private Map<String, String> parseAlignedDisplayNames(
+            Set<String> members, String displayNames) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (displayNames == null || displayNames.isEmpty() || members.isEmpty()) return result;
+        String[] delimiters = {"\u0001", "\u0002", "\n", ";"};
+        String[] parts = null;
+        for (String delimiter : delimiters) {
+            String[] candidate = displayNames.split(
+                    java.util.regex.Pattern.quote(delimiter), -1);
+            if (candidate.length == members.size()) {
+                parts = candidate;
+                break;
+            }
+        }
+        if (parts == null) return result;
+        int index = 0;
+        for (String member : members) {
+            String name = parts[index++].trim();
+            if (!name.isEmpty() && !name.equals(member)) result.put(member, name);
+        }
+        return result;
+    }
+
+    private Map<String, String> parseRoomDataNames(byte[] data) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (data == null || data.length == 0) return result;
+        int[] position = {0};
+        try {
+            while (position[0] < data.length) {
+                long tag = readProtoVarint(data, position);
+                int field = (int) (tag >>> 3);
+                int wire = (int) (tag & 7);
+                if (field == 1 && wire == 2) {
+                    byte[] member = readProtoBytes(data, position);
+                    parseRoomDataMember(member, result);
+                } else {
+                    skipProtoField(data, position, wire);
+                }
+            }
+        } catch (Throwable ignored) {
+            result.clear();
+        }
+        return result;
+    }
+
+    private void parseRoomDataMember(byte[] data, Map<String, String> result) {
+        int[] position = {0};
+        String username = "";
+        String displayName = "";
+        try {
+            while (position[0] < data.length) {
+                long tag = readProtoVarint(data, position);
+                int field = (int) (tag >>> 3);
+                int wire = (int) (tag & 7);
+                if (wire == 2 && (field == 1 || field == 2)) {
+                    byte[] bytes = readProtoBytes(data, position);
+                    String value = new String(bytes, StandardCharsets.UTF_8).trim();
+                    if (field == 1) username = value;
+                    if (field == 2) displayName = value;
+                } else {
+                    skipProtoField(data, position, wire);
+                }
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (!username.isEmpty() && !displayName.isEmpty() && !username.equals(displayName)) {
+            result.put(username, displayName);
+        }
+    }
+
+    private long readProtoVarint(byte[] data, int[] position) {
+        long result = 0L;
+        int shift = 0;
+        while (position[0] < data.length && shift < 64) {
+            int value = data[position[0]++] & 0xff;
+            result |= (long) (value & 0x7f) << shift;
+            if ((value & 0x80) == 0) return result;
+            shift += 7;
+        }
+        throw new IllegalArgumentException("invalid protobuf varint");
+    }
+
+    private byte[] readProtoBytes(byte[] data, int[] position) {
+        long rawLength = readProtoVarint(data, position);
+        if (rawLength < 0 || rawLength > data.length - position[0]) {
+            throw new IllegalArgumentException("invalid protobuf length");
+        }
+        int length = (int) rawLength;
+        byte[] result = new byte[length];
+        System.arraycopy(data, position[0], result, 0, length);
+        position[0] += length;
+        return result;
+    }
+
+    private void skipProtoField(byte[] data, int[] position, int wire) {
+        switch (wire) {
+            case 0:
+                readProtoVarint(data, position);
+                return;
+            case 1:
+                position[0] += 8;
+                break;
+            case 2:
+                long length = readProtoVarint(data, position);
+                if (length < 0 || length > data.length - position[0]) {
+                    throw new IllegalArgumentException("invalid protobuf field length");
+                }
+                position[0] += (int) length;
+                break;
+            case 5:
+                position[0] += 4;
+                break;
+            default:
+                throw new IllegalArgumentException("unsupported protobuf wire type " + wire);
+        }
+        if (position[0] > data.length) {
+            throw new IllegalArgumentException("protobuf field overflow");
+        }
+    }
+
+    private void handleGroupChatroomSnapshotChange(
+            String groupId, GroupChatSnapshot before, GroupChatSnapshot after) {
+        if (!moduleEnabled) return;
+        Set<String> leftMembers = new LinkedHashSet<>(before.members);
+        leftMembers.removeAll(after.members);
+        Set<String> joinedMembers = new LinkedHashSet<>(after.members);
+        joinedMembers.removeAll(before.members);
+
+        // Large server-side roster refreshes are not reliable individual leave events.
+        if (leftMembers.size() > 4 || joinedMembers.size() >= 8) {
+            info("[GroupMemberNotice] ignored bulk roster sync group=" + groupId
+                    + " left=" + leftMembers.size() + " joined=" + joinedMembers.size());
+            return;
+        }
+
+        ReflectionCache cache = reflection;
+        for (String memberId : leftMembers) {
+            String name = before.names.get(memberId);
+            if (name == null || name.isEmpty()) name = memberId;
+            insertGroupMemberNotice(cache, groupId,
+                    "群成员退群提示：" + name + "（" + memberId + "）退出了群聊",
+                    "left|" + memberId);
+        }
+
+        for (String memberId : before.members) {
+            if (!after.members.contains(memberId)) continue;
+            String oldName = before.names.get(memberId);
+            String newName = after.names.get(memberId);
+            if (oldName == null || newName == null
+                    || oldName.trim().isEmpty() || newName.trim().isEmpty()
+                    || oldName.equals(newName)) continue;
+            insertGroupMemberNotice(cache, groupId,
+                    "群成员改昵称提示：" + oldName + " 将群昵称修改为 " + newName
+                            + "（" + memberId + "）",
+                    "rename|" + memberId + "|" + oldName + "|" + newName);
+        }
+    }
+
+    private void insertGroupMemberNotice(
+            ReflectionCache cache, String groupId, String content, String eventKey) {
+        if (cache == null || groupId == null || groupId.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        String dedupKey = groupId + "|" + eventKey + "|" + (now / 5000L);
+        if (!groupMemberNoticeKeys.add(dedupKey)) return;
+        try {
+            Object message = cache.messageConstructor.newInstance();
+            invoke(cache.messageSetTalker, message, groupId);
+            invoke(cache.messageSetContent, message, content);
+            invoke(cache.messageSetType, message, 10000);
+            invoke(cache.messageSetCreateTime, message, now);
+            invoke(cache.messageSetIsSend, message, 0);
+            invoke(cache.messageSetStatus, message, 6);
+            invoke(cache.messageSetMsgSource, message, "");
+            invoke(cache.messageSetReserved, message, "");
+            long insertedId = number(invoke(cache.insertMessage, null, message)).longValue();
+            if (insertedId > 0L) {
+                info("[GroupMemberNotice] system notice inserted group=" + groupId
+                        + " id=" + insertedId + " event=" + eventKey);
+            } else {
+                info("[GroupMemberNotice] system notice insert returned " + insertedId
+                        + " group=" + groupId);
+            }
+        } catch (Throwable error) {
+            failure("[GroupMemberNotice] system notice insert failed group=" + groupId, error);
+        }
+    }
+
+    private static final class GroupChatSnapshot {
+        final Set<String> members;
+        final Map<String, String> names;
+
+        GroupChatSnapshot(Set<String> members, Map<String, String> names) {
+            this.members = members;
+            this.names = names;
         }
     }
 
