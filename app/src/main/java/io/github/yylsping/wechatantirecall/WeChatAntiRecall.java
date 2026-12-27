@@ -1034,10 +1034,7 @@ public final class WeChatAntiRecall extends XposedModule {
                     method.setAccessible(true);
                     Object timeline = method.invoke(nativeInfo);
                     if (timeline != null) return timeline;
-                } catch (Throwable error) {
-                    info("[SnsRepost][WCX] SnsInfo.getTimeLine failed: "
-                            + error.getClass().getSimpleName());
-                }
+                } catch (Throwable ignored) { }
             }
         }
         return null;
