@@ -834,16 +834,28 @@ public final class WeChatAntiRecall extends XposedModule {
                                 // never the chat f9 message used by #381's chat feature.
                                 android.view.ContextMenu menu =
                                         (android.view.ContextMenu) rawMenu;
-                                // Remove the legacy #363 item if it was left in a reused menu.
-                                menu.removeItem(0x57504331);
+                                // Keep exactly one Moments repost entry in this ContextMenu.
+                                // The legacy #363 item may have a different ID, so remove by
+                                // visible title as well as by the legacy ID.
+                                for (int i = menu.size() - 1; i >= 0; i--) {
+                                    android.view.MenuItem existing = menu.getItem(i);
+                                    CharSequence title = existing.getTitle();
+                                    if (existing.getItemId() == 0x57504331
+                                            || (title != null
+                                                    && "转发到朋友圈".contentEquals(title))) {
+                                        menu.removeItem(existing.getItemId());
+                                    }
+                                }
                                 android.view.MenuItem item = menu.findItem(SNS_REPOST_MENU_ID);
                                 if (item == null) {
                                     item = menu.add(0, SNS_REPOST_MENU_ID, 0, "转发到朋友圈");
                                 }
                                 snsRepostMenuBindings.put(item, new SnsRepostMenuBinding(
                                         anchor, timeline, text, mediaPost, snsType));
-                                info("[SnsRepost] post menu added; type=" + snsType
-                                        + " media=" + mediaPost);
+                                info("[SnsRepost] WCX-style item bound; creator="
+                                        + method.getDeclaringClass().getName()
+                                        + " menuSize=" + menu.size()
+                                        + " type=" + snsType + " media=" + mediaPost);
                             } catch (Throwable error) {
                                 info("[SnsRepost] menu injection skipped: "
                                         + error.getClass().getSimpleName());
