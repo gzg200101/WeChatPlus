@@ -524,6 +524,48 @@ public final class WeChatAntiRecall extends XposedModule {
     }
 
     /**
+     * Resolve the native message from the rendered chat row's View.tag, following
+     * WCX's MessageForwardFeature.resolveNativeMessage(view.tag) strategy.
+     */
+    private void captureVideoMessageFromViewTags(View videoView) {
+        View current = videoView;
+        int level = 0;
+        while (current != null && level < 12) {
+            try {
+                Object tag = current.getTag();
+                if (tag != null) {
+                    Object nativeMessage = findVideoNativeMessage(tag);
+                    info("[ChatMomentsShare][video-view-tag] level=" + level
+                            + " view=" + current.getClass().getName()
+                            + " tag=" + describeClassShape(tag.getClass())
+                            + " graph=" + describeVideoRuntimeGraph(tag)
+                            + " nativeFound=" + (nativeMessage != null));
+                    if (nativeMessage != null) {
+                        ChatMomentsShare.captureNativeMessage(nativeMessage, "video");
+                        info("[ChatMomentsShare][video-view-tag] native f9 message captured");
+                        return;
+                    }
+                } else {
+                    info("[ChatMomentsShare][video-view-tag] level=" + level
+                            + " view=" + current.getClass().getName() + " tag=null");
+                }
+            } catch (Throwable tagError) {
+                info("[ChatMomentsShare][video-view-tag] level=" + level
+                        + " error=" + tagError.getClass().getSimpleName());
+            }
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+            level++;
+        }
+        info("[ChatMomentsShare][video-view-tag] no native message found in View.tag ancestry");
+    }
+
+    private static Object findVideoNativeMessage(Object source) {
+        if (source instanceof View) source = ((View) source).getTag();
+        return findVideoNativeMessageNode(source, 0, new java.util.IdentityHashMap<>());
+    }
+
+    /**
      * Describe only runtime classes in the first two object-field levels; never log field values.
      * This is used to identify the native message nested in the video MVVM binding state.
      */
@@ -1119,6 +1161,10 @@ public final class WeChatAntiRecall extends XposedModule {
                                         info("[ChatMomentsShare][image-item-model] probe="
                                                 + modelProbeError.getClass().getSimpleName());
                                     }
+                                    // WCX obtains the native message from the long-press row's View.tag.
+                                    // The video MVVM child may only carry playback UI state, so walk
+                                    // its actual View ancestry and inspect each tag.
+                                    captureVideoMessageFromViewTags(target);
                                     ChatMomentsShare.logVideoAncestorShapes(target);
                                 }
                             } catch (Throwable probeError) {
