@@ -345,18 +345,29 @@ final class ChatVideoPathResolver {
 
     private static InputStream openVfsInputStream(ClassLoader loader, String path) {
         if (loader == null || TextUtils.isEmpty(path)) return null;
-        // Dump the actual 8.0.80 VFS signatures instead of assuming the older
-        // static InputStream(String) API still exists.
-        for (String name : new String[]{
-                "com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6",
-                "com.tencent.mm.vfs.VFSFile", "com.tencent.mm.vfs.FileSystem",
-                "com.tencent.mm.vfs.VFSStrategy"
-        }) {
-            dumpVfsSignatures(loader, name);
-        }
+        // Exact WCX implementation: on this WeChat generation the VFS stream
+        // factories are the obfuscated static E(String)/F(String) methods.
         for (String name : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
             try {
                 Class<?> type = Class.forName(name, false, loader);
+                for (String methodName : new String[]{"E", "F"}) {
+                    Method method = findVfsMethod(type, methodName, String.class);
+                    if (method == null || !Modifier.isStatic(method.getModifiers())) continue;
+                    try {
+                        method.setAccessible(true);
+                        Object value = method.invoke(null, path);
+                        ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS factory="
+                                + name + "#" + methodName + " result="
+                                + (value == null ? "null" : value.getClass().getName()));
+                        if (value instanceof InputStream) return (InputStream) value;
+                    } catch (Throwable error) {
+                        ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS factory="
+                                + name + "#" + methodName + " failed="
+                                + error.getClass().getSimpleName());
+                    }
+                }
+                // Keep a signature-based fallback for builds where the
+                // obfuscated E/F names have changed.
                 for (Method method : type.getDeclaredMethods()) {
                     if (!Modifier.isStatic(method.getModifiers())
                             || method.getReturnType() != InputStream.class) continue;
@@ -374,6 +385,22 @@ final class ChatVideoPathResolver {
             }
         }
         return null;
+    }
+
+    private static Method findVfsMethod(Class<?> type, String name, Class<?> parameter) {
+        Class<?> current = type;
+        while (current != null && current != Object.class) {
+            try {
+                return current.getDeclaredMethod(name, parameter);
+            } catch (Throwable ignored) {
+                current = current.getSuperclass();
+            }
+        }
+        try {
+            return type.getMethod(name, parameter);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static void dumpVfsSignatures(ClassLoader loader, String className) {
