@@ -1161,10 +1161,6 @@ public final class WeChatAntiRecall extends XposedModule {
                                         info("[ChatMomentsShare][image-item-model] probe="
                                                 + modelProbeError.getClass().getSimpleName());
                                     }
-                                    // WCX obtains the native message from the long-press row's View.tag.
-                                    // The video MVVM child may only carry playback UI state, so walk
-                                    // its actual View ancestry and inspect each tag.
-                                    captureVideoMessageFromViewTags(target);
                                     ChatMomentsShare.logVideoAncestorShapes(target);
                                 }
                             } catch (Throwable probeError) {
@@ -1201,6 +1197,9 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 == MotionEvent.ACTION_DOWN
                                         && Looper.myLooper() == Looper.getMainLooper()) {
                                     View target = (View) receiver;
+                                     // WCX reads the selected native message from the long-press row tag.
+                                     // Run this on the video view's own ACTION_DOWN path.
+                                     captureVideoMessageFromViewTags(target);
                                     int[] location = new int[2];
                                     target.getLocationOnScreen(location);
                                     StringBuilder ancestry = new StringBuilder();
