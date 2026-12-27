@@ -573,7 +573,7 @@ public final class ChatMomentsShare {
                     selectedNativeAt = 0L;
                     selectedValue = value;
                     selectedAt = SystemClock.uptimeMillis();
-                    diagnostic("message text cached via= + via
+                    diagnostic("message text cached via=" + via
                             + "-direct-bubble view=" + source.getClass().getName()
                             + " length=" + value.length());
                 } else {
