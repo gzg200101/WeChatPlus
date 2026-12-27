@@ -808,9 +808,16 @@ public final class WeChatAntiRecall extends XposedModule {
                                         && (snsType == 1 || snsType == 54
                                                 || snsType == 15 || snsType == 5);
                                 if (!mediaPost && text.trim().isEmpty()) return result;
+                                // Match the #381 native menu button: stable ID, de-duplicate,
+                                // and insert at the default menu order. Keep the Moments-specific
+                                // timeline click handler below; chat-message bindings do not apply.
+                                android.view.ContextMenu menu =
+                                        (android.view.ContextMenu) rawMenu;
                                 android.view.MenuItem item =
-                                        ((android.view.ContextMenu) rawMenu).add(
-                                                0, 0x57504331, 900, "转发到朋友圈");
+                                        menu.findItem(0x57435049);
+                                if (item == null) {
+                                    item = menu.add(0, 0x57435049, 0, "转发到朋友圈");
+                                }
                                 item.setOnMenuItemClickListener(clicked -> {
                                     try {
                                         Activity activity = findActivity(anchor.getContext());
