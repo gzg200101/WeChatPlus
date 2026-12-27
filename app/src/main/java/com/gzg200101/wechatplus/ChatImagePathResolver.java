@@ -29,6 +29,10 @@ final class ChatImagePathResolver {
     private static volatile Method tokenPathMethod;
     private static volatile ClassLoader resolvedFor;
 
+    static {
+        System.loadLibrary("dexkit");
+    }
+
     private ChatImagePathResolver() {}
 
     static String resolve(Context context, ClassLoader loader, Object nativeMessage) {
