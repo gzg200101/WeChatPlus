@@ -749,6 +749,12 @@ public final class WeChatAntiRecall extends XposedModule {
      * until the WCX media resolver is ported as a separate step.
      */
     private final AtomicBoolean snsRepostHooksInstalled = new AtomicBoolean(false);
+    private final ScheduledThreadPoolExecutor snsMediaExecutor =
+            new ScheduledThreadPoolExecutor(1, runnable -> {
+                Thread thread = new Thread(runnable, "WeChatPlus-SnsMedia");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     private void installSnsRepostHooks(ClassLoader loader) {
         if (loader == null || !snsRepostHooksInstalled.compareAndSet(false, true)) return;
@@ -797,9 +803,11 @@ public final class WeChatAntiRecall extends XposedModule {
                                 final String text = readSnsText(timeline);
                                 final Object content = readNamedField(timeline, "ContentObj");
                                 final int snsType = readNumericField(content, "e");
-                                // Avoid offering a misleading action for image/video posts
-                                // until their original local media is resolved.
-                                if (text.trim().isEmpty() || hasSnsMedia(content)) return result;
+                                // Text posts keep the original Build #363 path.
+                                // Image/video posts are offered only for the WCX-confirmed types.
+                                final boolean mediaPost = hasSnsMedia(content);
+                                if (mediaPost ? (snsType != 1 && snsType != 15)
+                                        : text.trim().isEmpty()) return result;
                                 android.view.MenuItem item =
                                         ((android.view.ContextMenu) rawMenu).add(
                                                 0, 0x57504331, 900, "转发到朋友圈");
@@ -810,12 +818,51 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
                                             return true;
                                         }
-                                        Intent intent = new Intent();
-                                        intent.setClassName(TARGET_PACKAGE,
-                                                "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
-                                        intent.putExtra("Ksnsupload_type", 9);
-                                        intent.putExtra("Kdescription", text);
-                                        activity.startActivity(intent);
+                                        if (!mediaPost) {
+                                            Intent intent = new Intent();
+                                            intent.setClassName(TARGET_PACKAGE,
+                                                    "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
+                                            intent.putExtra("Ksnsupload_type", 9);
+                                            intent.putExtra("Kdescription", text);
+                                            activity.startActivity(intent);
+                                            return true;
+                                        }
+
+                                        final Activity targetActivity = activity;
+                                        final Object targetTimeline = timeline;
+                                        Toast.makeText(targetActivity,
+                                                "正在准备朋友圈媒体…", Toast.LENGTH_SHORT).show();
+                                        snsMediaExecutor.execute(() -> {
+                                            try {
+                                                Intent mediaIntent = SnsMomentsMediaResolver.prepareIntent(
+                                                        hostContext, loader, targetTimeline);
+                                                targetActivity.runOnUiThread(() -> {
+                                                    if (targetActivity.isFinishing()
+                                                            || (Build.VERSION.SDK_INT >= 17
+                                                            && targetActivity.isDestroyed())) return;
+                                                    try {
+                                                        targetActivity.startActivity(mediaIntent);
+                                                        info("[SnsRepost] media editor opened; type=" + snsType);
+                                                    } catch (Throwable startError) {
+                                                        info("[SnsRepost] media editor failed: "
+                                                                + startError.getClass().getSimpleName());
+                                                        Toast.makeText(targetActivity,
+                                                                "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
+                                                    }
+                                                });
+                                            } catch (Throwable mediaError) {
+                                                info("[SnsRepost] media prepare failed: "
+                                                        + mediaError.getClass().getSimpleName()
+                                                        + ":" + String.valueOf(mediaError.getMessage()));
+                                                targetActivity.runOnUiThread(() -> {
+                                                    if (!targetActivity.isFinishing()) {
+                                                        Toast.makeText(targetActivity,
+                                                                "朋友圈媒体准备失败：" + String.valueOf(mediaError.getMessage()),
+                                                                Toast.LENGTH_LONG).show();
+                                                    }
+                                                });
+                                            }
+                                        });
                                     } catch (Throwable error) {
                                         info("[SnsRepost] open editor failed: "
                                                 + error.getClass().getSimpleName());
@@ -824,7 +871,8 @@ public final class WeChatAntiRecall extends XposedModule {
                                     }
                                     return true;
                                 });
-                                info("[SnsRepost] text post menu added; type=" + snsType);
+                                info("[SnsRepost] post menu added; type=" + snsType
+                                        + " media=" + mediaPost);
                             } catch (Throwable error) {
                                 info("[SnsRepost] menu injection skipped: "
                                         + error.getClass().getSimpleName());
