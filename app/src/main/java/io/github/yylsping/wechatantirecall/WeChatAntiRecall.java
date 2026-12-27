@@ -954,7 +954,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                                             for (int charIndex = 0; charIndex < getterText.length(); charIndex++) {
                                                                 char currentChar = getterText.charAt(charIndex);
                                                                 if (currentChar == '/') slashCount++;
-                                                                else if (currentChar == '\\\\') backslashCount++;
+                                                                else if (currentChar == '\\') backslashCount++;
                                                                 if (Character.isWhitespace(currentChar)) whitespaceCount++;
                                                             }
                                                         }
