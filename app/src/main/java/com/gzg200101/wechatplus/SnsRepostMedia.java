@@ -283,7 +283,7 @@ public final class SnsRepostMedia {
                     ArrayList<Object> values = new ArrayList<>();
                     boolean valid = true;
                     for (Object item : (Collection<?>) raw) {
-                        if (item == null || mediaId(item) == null) { valid = false; break; }
+                        if (item == null || !looksLikeMediaObject(item)) { valid = false; break; }
                         values.add(item);
                     }
                     if (valid && !values.isEmpty()) return values;
@@ -291,6 +291,23 @@ public final class SnsRepostMedia {
             }
         }
         return new ArrayList<>();
+    }
+
+    // WCX SnsForwardContentResolver uses the protobuf field shape rather than
+    // requiring a particular obfuscated ID field to be populated.
+    private boolean looksLikeMediaObject(Object value) {
+        boolean hasString = false;
+        boolean hasInteger = false;
+        for (Class<?> c = value.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) continue;
+                Class<?> type = field.getType();
+                if (type == String.class) hasString = true;
+                if (type == int.class || type == Integer.class) hasInteger = true;
+                if (hasString && hasInteger) return true;
+            }
+        }
+        return false;
     }
 
     private String mediaId(Object media) {
