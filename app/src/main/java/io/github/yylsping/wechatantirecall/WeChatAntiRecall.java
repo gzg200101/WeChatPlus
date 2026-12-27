@@ -754,6 +754,12 @@ public final class WeChatAntiRecall extends XposedModule {
     private static final int SNS_REPOST_MENU_ID = 0x57435049;
     private final Map<android.view.MenuItem, SnsRepostMenuBinding> snsRepostMenuBindings =
             Collections.synchronizedMap(new WeakHashMap<>());
+    // WCX dispatcher fallback: ContextMenu may recreate MenuItem wrappers before click.
+    private final java.util.concurrent.ConcurrentHashMap<Integer,
+            java.lang.ref.WeakReference<SnsRepostMenuBinding>> snsRepostPendingBindings =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile java.lang.ref.WeakReference<android.view.MenuItem> snsRepostLastHandledItem;
+    private volatile long snsRepostLastHandledAt;
 
     private static final class SnsRepostMenuBinding {
         final View anchor;
@@ -796,11 +802,15 @@ public final class WeChatAntiRecall extends XposedModule {
                 try { method = data.getMethodInstance(loader); }
                 catch (Throwable ignored) { continue; }
                 Class<?>[] p = method.getParameterTypes();
-                if (!"onCreateContextMenu".equals(method.getName())
+                // WCX validates the complete SNS context-menu signature.
+                if (!method.getDeclaringClass().getName().startsWith("com.tencent.mm.plugin.sns.")
+                        || !"onCreateContextMenu".equals(method.getName())
                         || method.getReturnType() != void.class || p.length != 3
                         || !android.view.ContextMenu.class.isAssignableFrom(p[0])
                         || !View.class.isAssignableFrom(p[1])
-                        || !"android.view.ContextMenu$ContextMenuInfo".equals(p[2].getName())) {
+                        || !"android.view.ContextMenu$ContextMenuInfo".equals(p[2].getName())
+                        || java.lang.reflect.Modifier.isAbstract(method.getModifiers())
+                        || method.getDeclaringClass().isInterface()) {
                     continue;
                 }
                 method.setAccessible(true);
@@ -850,8 +860,11 @@ public final class WeChatAntiRecall extends XposedModule {
                                 if (item == null) {
                                     item = menu.add(0, SNS_REPOST_MENU_ID, 0, "转发到朋友圈");
                                 }
-                                snsRepostMenuBindings.put(item, new SnsRepostMenuBinding(
-                                        anchor, timeline, text, mediaPost, snsType));
+                                SnsRepostMenuBinding binding = new SnsRepostMenuBinding(
+                                        anchor, timeline, text, mediaPost, snsType);
+                                snsRepostMenuBindings.put(item, binding);
+                                snsRepostPendingBindings.put(SNS_REPOST_MENU_ID,
+                                        new java.lang.ref.WeakReference<>(binding));
                                 info("[SnsRepost] WCX-style item bound; creator="
                                         + method.getDeclaringClass().getName()
                                         + " menuSize=" + menu.size()
@@ -920,12 +933,29 @@ public final class WeChatAntiRecall extends XposedModule {
                                 if (first instanceof android.view.MenuItem
                                         && ((android.view.MenuItem) first).getItemId()
                                                 == SNS_REPOST_MENU_ID) {
-                                    SnsRepostMenuBinding binding =
-                                            snsRepostMenuBindings.remove((android.view.MenuItem) first);
+                                    android.view.MenuItem selectedItem = (android.view.MenuItem) first;
+                                    long now = android.os.SystemClock.elapsedRealtime();
+                                    java.lang.ref.WeakReference<android.view.MenuItem> lastRef =
+                                            snsRepostLastHandledItem;
+                                    if (lastRef != null && lastRef.get() == selectedItem
+                                            && now - snsRepostLastHandledAt < 500L) {
+                                        return null;
+                                    }
+                                    SnsRepostMenuBinding binding = snsRepostMenuBindings.remove(selectedItem);
+                                    if (binding == null) {
+                                        java.lang.ref.WeakReference<SnsRepostMenuBinding> pending =
+                                                snsRepostPendingBindings.get(SNS_REPOST_MENU_ID);
+                                        binding = pending == null ? null : pending.get();
+                                    }
+                                    snsRepostPendingBindings.remove(SNS_REPOST_MENU_ID);
+                                    snsRepostMenuBindings.clear();
                                     if (binding == null) {
                                         info("[SnsRepost] native menu click has no timeline binding");
                                         return null;
                                     }
+                                    snsRepostLastHandledItem =
+                                            new java.lang.ref.WeakReference<>(selectedItem);
+                                    snsRepostLastHandledAt = now;
                                     try {
                                         Activity activity = findActivity(binding.anchor.getContext());
                                         if (activity == null || activity.isFinishing()
