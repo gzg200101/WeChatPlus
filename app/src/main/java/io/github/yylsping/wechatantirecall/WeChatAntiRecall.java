@@ -852,16 +852,53 @@ public final class WeChatAntiRecall extends XposedModule {
                         });
                 installed++;
             }
+            // Port WCX's independent click-method locator. The Moments menu creator
+            // is not guaranteed to own the onMMMenuItemSelected dispatcher.
+            java.util.Set<Method> snsClickMethods = new java.util.LinkedHashSet<>();
+            java.util.List<java.util.List<String>> clickAnchors = java.util.Arrays.asList(
+                    java.util.Arrays.asList(
+                            "delete comment fail!!! snsInfo is null",
+                            "send photo fail, mediaObj is null",
+                            "mediaObj is null, send failed!"),
+                    java.util.Arrays.asList(
+                            "onMMMenuItemSelected",
+                            "com.tencent.mm.plugin.sns.ui.improve.item.click.BaseImproveClick$register$2"),
+                    java.util.Arrays.asList(
+                            "onMMMenuItemSelected",
+                            "com.tencent.mm.plugin.sns.ui.improve.item.click.BaseImproveClick$register$3"),
+                    java.util.Arrays.asList(
+                            "onMMMenuItemSelected",
+                            "com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveMultiPhotoClick$register$1$1$1"));
+            for (java.util.List<String> strings : clickAnchors) {
+                try {
+                    org.luckypray.dexkit.query.FindMethod clickQuery =
+                            new org.luckypray.dexkit.query.FindMethod();
+                    org.luckypray.dexkit.query.matchers.MethodMatcher clickMatcher =
+                            new org.luckypray.dexkit.query.matchers.MethodMatcher();
+                    clickMatcher.usingStrings(strings);
+                    clickQuery.matcher(clickMatcher);
+                    for (org.luckypray.dexkit.result.MethodData data :
+                            bridge.findMethod(clickQuery)) {
+                        Method method;
+                        try { method = data.getMethodInstance(loader); }
+                        catch (Throwable ignored) { continue; }
+                        Class<?>[] p = method.getParameterTypes();
+                        if (!"onMMMenuItemSelected".equals(method.getName())
+                                || method.getReturnType() != void.class || p.length != 2
+                                || !android.view.MenuItem.class.isAssignableFrom(p[0])
+                                || p[1] != int.class
+                                || java.lang.reflect.Modifier.isAbstract(method.getModifiers())
+                                || method.getDeclaringClass().isInterface()) continue;
+                        snsClickMethods.add(method);
+                    }
+                } catch (Throwable error) {
+                    info("[SnsRepost] click locator query failed: "
+                            + error.getClass().getSimpleName());
+                }
+            }
             int clickHooks = 0;
-            // The native dispatcher belongs to the same Moments listener class that
-            // creates the timeline context menu. Do not search the chat UI package.
-            for (Class<?> listenerClass : snsMenuListenerClasses) {
-                for (Method method : listenerClass.getDeclaredMethods()) {
-                    Class<?>[] p = method.getParameterTypes();
-                    if (!"onMMMenuItemSelected".equals(method.getName())
-                            || method.getReturnType() != void.class || p.length != 2
-                            || !android.view.MenuItem.class.isAssignableFrom(p[0])
-                            || p[1] != int.class) continue;
+            for (Method method : snsClickMethods) {
+                try {
                     method.setAccessible(true);
                     hook(method)
                             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -911,11 +948,18 @@ public final class WeChatAntiRecall extends XposedModule {
                                 return chain.proceed();
                             });
                     clickHooks++;
+                    info("[SnsRepost] click dispatcher candidate="
+                            + method.getDeclaringClass().getName() + "#"
+                            + method.getName());
+                } catch (Throwable error) {
+                    info("[SnsRepost] click hook failed: "
+                            + method.getDeclaringClass().getName() + " "
+                            + error.getClass().getSimpleName());
                 }
             }
-            info("[SnsRepost] #381 native menu installed create="
-                    + installed + " momentsListenerClasses=" + snsMenuListenerClasses.size()
-                    + " click=" + clickHooks);
+            info("[SnsRepost] WCX locator installed create="
+                    + installed + " clickCandidates=" + snsClickMethods.size()
+                    + " clickHooks=" + clickHooks);
         } catch (Throwable error) {
             info("[SnsRepost] hook install failed: " + error.getClass().getSimpleName());
             snsRepostHooksInstalled.set(false);
