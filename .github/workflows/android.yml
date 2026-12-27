@@ -11,6 +11,7 @@ on:
       - "fix/moments-share-capture-diagnostics"
       - "fix/r211-image-share-probe"
       - "feature/r211-xmy-inspired-media-forwarding"
+      - "rebuild/build363"
   workflow_dispatch:
 
 jobs:
