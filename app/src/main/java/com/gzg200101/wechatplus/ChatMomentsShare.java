@@ -401,11 +401,13 @@ public final class ChatMomentsShare {
                             && body.toLowerCase(java.util.Locale.ROOT).contains("<img"))
                     + " xmlImgPathAttr=" + (body != null
                             && body.toLowerCase(java.util.Locale.ROOT).contains("imgpath")));
-            if (msgSvrId instanceof Number && talker instanceof String
+            if (msgId instanceof Number && msgSvrId instanceof Number
+                    && talker instanceof String
+                    && ((Number) msgId).longValue() > 0
                     && ((Number) msgSvrId).longValue() > 0
                     && !((String) talker).isEmpty()) {
-                probeImageMessageStore(type.getClassLoader(),
-                        (String) talker, ((Number) msgSvrId).longValue());
+                probeImageMessageStore(type.getClassLoader(), (String) talker,
+                        ((Number) msgId).longValue(), ((Number) msgSvrId).longValue());
             } else {
                 diagnostic("[image-store-lookup] skipped serverIdPresent="
                         + (msgSvrId instanceof Number
@@ -426,7 +428,7 @@ public final class ChatMomentsShare {
      * Only result metadata is logged; message text and media paths are never emitted.
      */
     private static void probeImageMessageStore(
-            ClassLoader loader, String talker, long msgId) {
+            ClassLoader loader, String talker, long localMsgId, long serverMsgId) {
         try {
             Class<?> coreClass = Class.forName("c61.h9", false, loader);
             java.lang.reflect.Method getCore = findNoArgMethod(coreClass, "b");
@@ -446,13 +448,14 @@ public final class ChatMomentsShare {
             java.lang.reflect.Method findMessage = storageClass.getDeclaredMethod(
                     "k4", String.class, long.class);
             findMessage.setAccessible(true);
-            Object stored = findMessage.invoke(storage, talker, msgId);
+            // k4(talker, msgId) expects the local database msgId, not msgSvrId.
+            Object stored = findMessage.invoke(storage, talker, localMsgId);
             if (stored == null) {
                 diagnostic("[image-store-lookup] found=false");
                 return;
             }
             Object storedId = invokeNoArg(stored, "getMsgId");
-            Object storedSvrId = invokeNoArg(stored, "getMsgSvrId");
+            Object storedSvrId = readLongFieldInHierarchy(stored, "field_msgSvrId");
             Object storedType = invokeNoArg(stored, "getType");
             Object storedTalker = invokeNoArg(stored, "P0");
             Object storedContent = invokeNoArg(stored, "j");
@@ -461,9 +464,9 @@ public final class ChatMomentsShare {
             diagnostic("[image-store-lookup] found=true model="
                     + stored.getClass().getName()
                     + " idMatch=" + (storedId instanceof Number
-                            && ((Number) storedId).longValue() > 0)
+                            && ((Number) storedId).longValue() == localMsgId)
                     + " serverIdMatch=" + (storedSvrId instanceof Number
-                            && ((Number) storedSvrId).longValue() == msgId)
+                            && ((Number) storedSvrId).longValue() == serverMsgId)
                     + " type=" + (storedType instanceof Number
                             ? ((Number) storedType).intValue() : -1)
                     + " talkerMatch=" + (storedTalker instanceof String
