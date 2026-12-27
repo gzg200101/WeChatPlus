@@ -235,6 +235,9 @@ public final class SnsRepostMedia {
         });
     }
 
+    // Ported from WCX SnsForwardContentResolver (GPL-3.0):
+    // choose the first protobuf collection whose elements have the native media-object shape,
+    // instead of guessing by a single obfuscated string field.
     private List<Object> mediaObjects(Object content) {
         if (content == null) return new ArrayList<>();
         for (Class<?> c = content.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
@@ -247,7 +250,7 @@ public final class SnsRepostMedia {
                     ArrayList<Object> values = new ArrayList<>();
                     boolean valid = true;
                     for (Object item : (Collection<?>) raw) {
-                        if (item == null || mediaId(item) == null) { valid = false; break; }
+                        if (item == null || !looksLikeMediaObject(item)) { valid = false; break; }
                         values.add(item);
                     }
                     if (valid && !values.isEmpty()) return values;
@@ -255,6 +258,21 @@ public final class SnsRepostMedia {
             }
         }
         return new ArrayList<>();
+    }
+
+    private boolean looksLikeMediaObject(Object value) {
+        boolean hasString = false;
+        boolean hasInteger = false;
+        for (Class<?> c = value.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) continue;
+                Class<?> type = field.getType();
+                if (type == String.class) hasString = true;
+                if (type == int.class || type == Integer.class) hasInteger = true;
+                if (hasString && hasInteger) return true;
+            }
+        }
+        return false;
     }
 
     private String mediaId(Object media) {
@@ -279,14 +297,14 @@ public final class SnsRepostMedia {
     private String materialize(String source, String filename) {
         if (source == null || source.isEmpty()) return null;
         File direct = new File(source);
+        // Match WCX: keep an already-materialized WeChat file at its native path.
+        // Copy only VFS-backed content into the host cache; this avoids handing
+        // SnsUploadUI an unnecessary duplicate path for a native local original.
+        if (direct.isFile() && direct.length() > 0) return direct.getAbsolutePath();
         File targetDir = new File(context.getCacheDir(), "wechatplus_sns_repost");
         if (!targetDir.exists() && !targetDir.mkdirs()) return null;
         File target = new File(targetDir, filename);
         try {
-            if (direct.isFile() && direct.length() > 0) {
-                Files.copy(direct.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                return target.length() > 0 ? target.getAbsolutePath() : null;
-            }
             InputStream in = openVfs(source);
             if (in == null) return null;
             try (InputStream input = in) {
