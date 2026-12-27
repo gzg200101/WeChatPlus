@@ -49,18 +49,39 @@ final class ChatVideoPathResolver {
     static ResolvedVideo resolve(Context context, ClassLoader loader, Object nativeMessage) {
         if (context == null || loader == null || nativeMessage == null) return null;
         try {
+            String imgPath = readStringMember(nativeMessage, "getImgPath", "field_imgPath", "imgPath");
+            String content = readStringMember(nativeMessage, "getContent", "field_content", "content");
             String token = readVideoPathToken(nativeMessage);
-            if (TextUtils.isEmpty(token)) return null;
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] token imgPathLen="
+                    + (imgPath == null ? 0 : imgPath.length())
+                    + " contentLen=" + (content == null ? 0 : content.length())
+                    + " tokenLen=" + (token == null ? 0 : token.length()));
+            if (TextUtils.isEmpty(token)) {
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] stop: no path token in native message");
+                return null;
+            }
             File direct = new File(token);
             String localPath = direct.isFile() && direct.length() > 0L
                     ? direct.getAbsolutePath() : resolveNativePath(context, loader, token);
-            if (TextUtils.isEmpty(localPath)) return null;
+            if (TextUtils.isEmpty(localPath)) {
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] stop: native path resolution returned empty");
+                return null;
+            }
             File video = new File(localPath);
-            if (!video.isFile() || video.length() <= 0L) return null;
+            if (!video.isFile() || video.length() <= 0L) {
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] stop: resolved file missing or empty");
+                return null;
+            }
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] video file ready bytes=" + video.length());
             String thumb = createThumbnail(context, video);
-            if (TextUtils.isEmpty(thumb)) return null;
+            if (TextUtils.isEmpty(thumb)) {
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] stop: thumbnail generation failed");
+                return null;
+            }
             return new ResolvedVideo(video.getAbsolutePath(), thumb);
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] resolve exception="
+                    + error.getClass().getSimpleName());
             return null;
         }
     }
@@ -124,17 +145,34 @@ final class ChatVideoPathResolver {
     private static String resolveNativePath(Context context, ClassLoader loader, String token) {
         ensureMethods(context, loader);
         Method pathMethod = videoPathMethod;
+        ChatMomentsShare.resolverDiagnostic("[video-resolver] locator pathMethod="
+                + (pathMethod == null ? "null" : pathMethod.getDeclaringClass().getName()
+                + "#" + pathMethod.getName())
+                + " static=" + (pathMethod != null && Modifier.isStatic(pathMethod.getModifiers()))
+                + " ownerGetter=" + (ownerGetterMethod == null ? "null" : ownerGetterMethod.getName())
+                + " serviceGetter=" + (serviceGetterMethod == null ? "null" : serviceGetterMethod.getName()));
         if (pathMethod == null) return "";
         try {
             Object receiver = null;
             if (!Modifier.isStatic(pathMethod.getModifiers())) {
                 receiver = serviceInstance(pathMethod.getDeclaringClass());
-                if (receiver == null) return "";
+                if (receiver == null) {
+                    ChatMomentsShare.resolverDiagnostic("[video-resolver] stop: service receiver unavailable");
+                    return "";
+                }
             }
             Object result = pathMethod.invoke(receiver, token);
-            if (!(result instanceof String) || TextUtils.isEmpty((String) result)) return "";
-            return materialize(context, loader, (String) result, token);
-        } catch (Throwable ignored) {
+            if (!(result instanceof String) || TextUtils.isEmpty((String) result)) {
+                ChatMomentsShare.resolverDiagnostic("[video-resolver] path method returned empty/non-string");
+                return "";
+            }
+            String resolved = (String) result;
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] path method returned len=" + resolved.length()
+                    + " directFile=" + new File(resolved).isFile());
+            return materialize(context, loader, resolved, token);
+        } catch (Throwable error) {
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] path method exception="
+                    + error.getClass().getSimpleName());
             return "";
         }
     }
@@ -203,6 +241,10 @@ final class ChatVideoPathResolver {
         ownerGetterMethod = ownerGetter;
         serviceGetterMethod = serviceGetter;
         resolvedFor = loader;
+        ChatMomentsShare.resolverDiagnostic("[video-resolver] dex discovery path="
+                + (path == null ? "null" : path.getDeclaringClass().getName() + "#" + path.getName())
+                + " ownerGetter=" + (ownerGetter == null ? "null" : ownerGetter.getName())
+                + " serviceGetter=" + (serviceGetter == null ? "null" : serviceGetter.getName()));
     }
 
     private static Method findVideoPathMethod(DexKitBridge bridge, ClassLoader loader,
@@ -250,7 +292,10 @@ final class ChatVideoPathResolver {
         File direct = new File(path);
         if (direct.isFile() && direct.length() > 0L) return direct.getAbsolutePath();
         InputStream input = openVfsInputStream(loader, path);
-        if (input == null) return "";
+        if (input == null) {
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS InputStream unavailable");
+            return "";
+        }
         File dir = new File(context.getCacheDir(), "wechatplus_chat_videos");
         if (!dir.isDirectory() && !dir.mkdirs()) {
             try { input.close(); } catch (Throwable ignored) { }
@@ -266,6 +311,8 @@ final class ChatVideoPathResolver {
             if (target.exists()) target.delete();
             return "";
         }
+        ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS copy bytes="
+                + (target.isFile() ? target.length() : 0L));
         return target.isFile() && target.length() > 0L ? target.getAbsolutePath() : "";
     }
 
