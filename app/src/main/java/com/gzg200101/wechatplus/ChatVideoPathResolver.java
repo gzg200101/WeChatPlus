@@ -318,7 +318,7 @@ final class ChatVideoPathResolver {
         if (TextUtils.isEmpty(path)) return "";
         File direct = new File(path);
         if (direct.isFile() && direct.length() > 0L) return direct.getAbsolutePath();
-        InputStream input = openVfsInputStream(loader, path);
+        InputStream input = openVfsInputStream(context, loader, path);
         if (input == null) {
             ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS InputStream unavailable");
             return "";
@@ -343,45 +343,57 @@ final class ChatVideoPathResolver {
         return target.isFile() && target.length() > 0L ? target.getAbsolutePath() : "";
     }
 
-    private static InputStream openVfsInputStream(ClassLoader loader, String path) {
-        if (loader == null || TextUtils.isEmpty(path)) return null;
-        // Exact WCX implementation: on this WeChat generation the VFS stream
-        // factories are the obfuscated static E(String)/F(String) methods.
-        for (String name : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
-            try {
-                Class<?> type = Class.forName(name, false, loader);
+    private static InputStream openVfsInputStream(Context context, ClassLoader loader, String path) {
+        if (context == null || loader == null || TextUtils.isEmpty(path)) return null;
+        DexKitBridge bridge = null;
+        try {
+            bridge = DexKitBridge.create(context.getApplicationInfo().sourceDir);
+            for (String className : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
                 for (String methodName : new String[]{"E", "F"}) {
-                    Method method = findVfsMethod(type, methodName, String.class);
-                    if (method == null || !Modifier.isStatic(method.getModifiers())) continue;
                     try {
-                        method.setAccessible(true);
-                        Object value = method.invoke(null, path);
-                        ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS factory="
-                                + name + "#" + methodName + " result="
-                                + (value == null ? "null" : value.getClass().getName()));
-                        if (value instanceof InputStream) return (InputStream) value;
+                        FindMethod query = new FindMethod();
+                        MethodMatcher matcher = new MethodMatcher();
+                        matcher.name(methodName);
+                        matcher.paramTypes(String.class);
+                        query.matcher(matcher);
+                        for (MethodData data : bridge.findMethod(query)) {
+                            Method method;
+                            try {
+                                method = data.getMethodInstance(loader);
+                            } catch (Throwable ignored) {
+                                continue;
+                            }
+                            if (!method.getDeclaringClass().getName().equals(className)
+                                    || !Modifier.isStatic(method.getModifiers())
+                                    || method.getParameterTypes().length != 1
+                                    || method.getParameterTypes()[0] != String.class) continue;
+                            try {
+                                method.setAccessible(true);
+                                Object value = method.invoke(null, path);
+                                ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS DexKit factory="
+                                        + className + "#" + methodName + " return="
+                                        + method.getReturnType().getName() + " result="
+                                        + (value == null ? "null" : value.getClass().getName()));
+                                if (value instanceof InputStream) return (InputStream) value;
+                            } catch (Throwable error) {
+                                ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS DexKit factory="
+                                        + className + "#" + methodName + " failed="
+                                        + error.getClass().getSimpleName());
+                            }
+                        }
                     } catch (Throwable error) {
-                        ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS factory="
-                                + name + "#" + methodName + " failed="
+                        ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS DexKit lookup="
+                                + className + "#" + methodName + " failed="
                                 + error.getClass().getSimpleName());
                     }
                 }
-                // Keep a signature-based fallback for builds where the
-                // obfuscated E/F names have changed.
-                for (Method method : type.getDeclaredMethods()) {
-                    if (!Modifier.isStatic(method.getModifiers())
-                            || method.getReturnType() != InputStream.class) continue;
-                    Class<?>[] params = method.getParameterTypes();
-                    if (params.length != 1 || params[0] != String.class) continue;
-                    try {
-                        method.setAccessible(true);
-                        Object value = method.invoke(null, path);
-                        if (value instanceof InputStream) return (InputStream) value;
-                    } catch (Throwable ignored) { }
-                }
-            } catch (Throwable error) {
-                ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS class="
-                        + name + " unavailable=" + error.getClass().getSimpleName());
+            }
+        } catch (Throwable error) {
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS DexKit unavailable="
+                    + error.getClass().getSimpleName());
+        } finally {
+            if (bridge != null) {
+                try { bridge.close(); } catch (Throwable ignored) { }
             }
         }
         return null;
