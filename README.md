@@ -25,3 +25,10 @@ GitHub Actions builds the debug APK with `gradle assembleDebug` and uploads the 
 ## Third-party notices
 
 The anti-recall implementation is derived from `yylsping/wechat-anti-recall`, distributed under the MIT License. The corresponding license text is included at `THIRD_PARTY_LICENSES/wechat-anti-recall-MIT.txt`.
+
+
+## WCX-derived Moments forwarding
+
+Moments repost media resolution and native context-menu handling are adapted from WCX and
+distributed under GPL-3.0. See `THIRD_PARTY_NOTICES.md`, `LICENSE`, and
+`THIRD_PARTY_LICENSES/WCX-GPL-3.0.txt` for attribution and license terms.
