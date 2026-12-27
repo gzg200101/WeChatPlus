@@ -798,10 +798,31 @@ public final class WeChatAntiRecall extends XposedModule {
                                 if (!(rawMenu instanceof android.view.ContextMenu)
                                         || !(rawView instanceof View)) return result;
                                 final View anchor = (View) rawView;
-                                final Object timeline = findSnsTimeline(
-                                        new Object[]{rawView, chain.getThisObject(), chain.getArg(2)},
-                                        loader, 0, new java.util.IdentityHashMap<>());
-                                if (timeline == null) return result;
+                                final Object[] snsRoots = new Object[]{
+                                        rawView, chain.getThisObject(), chain.getArg(2)};
+                                Object timeline = findSnsTimeline(
+                                        snsRoots, loader, 0, new java.util.IdentityHashMap<>());
+                                Object nativeSnsInfo = null;
+                                if (timeline == null) {
+                                    nativeSnsInfo = findSnsInfo(
+                                            snsRoots, 0, new java.util.IdentityHashMap<>());
+                                    timeline = timelineFromSnsInfo(nativeSnsInfo);
+                                    if (timeline != null) {
+                                        info("[SnsRepost][WCX] TimeLineObject resolved via native SnsInfo="
+                                                + nativeSnsInfo.getClass().getName());
+                                    }
+                                }
+                                if (timeline == null) {
+                                    info("[SnsRepost][WCX] unresolved owner="
+                                            + (chain.getThisObject() == null ? "null"
+                                            : chain.getThisObject().getClass().getName())
+                                            + " view=" + rawView.getClass().getName()
+                                            + " tag=" + (((View) rawView).getTag() == null ? "null"
+                                            : ((View) rawView).getTag().getClass().getName())
+                                            + " nativeSnsInfo=" + (nativeSnsInfo == null ? "null"
+                                            : nativeSnsInfo.getClass().getName()));
+                                    return result;
+                                }
                                 final String text = readSnsText(timeline);
                                 final Object content = readNamedField(timeline, "ContentObj");
                                 final int snsType = readNumericField(content, "e");
@@ -914,6 +935,108 @@ public final class WeChatAntiRecall extends XposedModule {
                                 depth + 1, seen);
                         if (found != null) return found;
                     } catch (Throwable ignored) { }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * WCX-compatible fallback: some ImproveTimeline rows expose SnsInfo rather
+     * than the protobuf TimeLineObject directly. Resolve the native storage
+     * object independently, then ask it for its TimeLineObject.
+     */
+    private static Object findSnsInfo(Object[] roots, int depth,
+            java.util.IdentityHashMap<Object, Boolean> seen) {
+        if (roots == null || depth > 5) return null;
+        for (Object value : roots) {
+            if (value == null || seen.put(value, Boolean.TRUE) != null) continue;
+            if ("com.tencent.mm.plugin.sns.storage.SnsInfo".equals(value.getClass().getName())) {
+                return value;
+            }
+            if (value.getClass().isArray()) {
+                int count = java.lang.reflect.Array.getLength(value);
+                for (int i = 0; i < count; i++) {
+                    Object found = findSnsInfo(
+                            new Object[]{java.lang.reflect.Array.get(value, i)},
+                            depth + 1, seen);
+                    if (found != null) return found;
+                }
+                continue;
+            }
+            if (value instanceof java.util.Collection) {
+                for (Object nested : (java.util.Collection<?>) value) {
+                    Object found = findSnsInfo(new Object[]{nested}, depth + 1, seen);
+                    if (found != null) return found;
+                }
+                continue;
+            }
+            if (value instanceof View) {
+                View view = (View) value;
+                Object tagged = findSnsInfo(new Object[]{view.getTag()}, depth + 1, seen);
+                if (tagged != null) return tagged;
+                // ImproveTimeline custom views may carry their row model in fields.
+                // Inspect only app/WeChat subclasses, never Android View internals.
+                for (Class<?> current = value.getClass();
+                        current != null && current != Object.class
+                                && !current.getName().startsWith("android.");
+                        current = current.getSuperclass()) {
+                    for (Field field : current.getDeclaredFields()) {
+                        if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()
+                                || field.isSynthetic()) continue;
+                        try {
+                            field.setAccessible(true);
+                            Object found = findSnsInfo(new Object[]{field.get(value)},
+                                    depth + 1, seen);
+                            if (found != null) return found;
+                        } catch (Throwable ignored) { }
+                    }
+                }
+                ViewParent parent = view.getParent();
+                if (parent instanceof View) {
+                    Object found = findSnsInfo(new Object[]{parent}, depth + 1, seen);
+                    if (found != null) return found;
+                }
+                continue;
+            }
+            String name = value.getClass().getName();
+            if (name.startsWith("java.") || name.startsWith("android.")
+                    || name.startsWith("kotlin.")) continue;
+            for (Class<?> current = value.getClass();
+                    current != null && current != Object.class;
+                    current = current.getSuperclass()) {
+                for (Field field : current.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()
+                            || field.isSynthetic()) continue;
+                    try {
+                        field.setAccessible(true);
+                        Object found = findSnsInfo(new Object[]{field.get(value)},
+                                depth + 1, seen);
+                        if (found != null) return found;
+                    } catch (Throwable ignored) { }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object timelineFromSnsInfo(Object nativeInfo) {
+        if (nativeInfo == null) return null;
+        for (Class<?> current = nativeInfo.getClass();
+                current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            for (Method method : current.getDeclaredMethods()) {
+                if (!"getTimeLine".equals(method.getName())
+                        || method.getParameterTypes().length != 0
+                        || !"com.tencent.mm.protocal.protobuf.TimeLineObject"
+                                .equals(method.getReturnType().getName())) continue;
+                try {
+                    method.setAccessible(true);
+                    Object timeline = method.invoke(nativeInfo);
+                    if (timeline != null) return timeline;
+                } catch (Throwable error) {
+                    info("[SnsRepost][WCX] SnsInfo.getTimeLine failed: "
+                            + error.getClass().getSimpleName());
                 }
             }
         }
