@@ -345,30 +345,18 @@ final class ChatVideoPathResolver {
 
     private static InputStream openVfsInputStream(ClassLoader loader, String path) {
         if (loader == null || TextUtils.isEmpty(path)) return null;
+        // Dump the actual 8.0.80 VFS signatures instead of assuming the older
+        // static InputStream(String) API still exists.
+        for (String name : new String[]{
+                "com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6",
+                "com.tencent.mm.vfs.VFSFile", "com.tencent.mm.vfs.FileSystem",
+                "com.tencent.mm.vfs.VFSStrategy"
+        }) {
+            dumpVfsSignatures(loader, name);
+        }
         for (String name : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
             try {
                 Class<?> type = Class.forName(name, false, loader);
-                int inputStreamMethods = 0;
-                for (Method candidate : type.getDeclaredMethods()) {
-                    if (Modifier.isStatic(candidate.getModifiers())
-                            && candidate.getReturnType() == InputStream.class
-                            && candidate.getParameterTypes().length == 1
-                            && candidate.getParameterTypes()[0] == String.class) {
-                        inputStreamMethods++;
-                    }
-                }
-                ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS class="
-                        + name + " loaded=true inputStreamStringMethods=" + inputStreamMethods);
-                for (String methodName : new String[]{"E", "F"}) {
-                    try {
-                        Method method = type.getDeclaredMethod(methodName, String.class);
-                        if (!Modifier.isStatic(method.getModifiers())
-                                || method.getReturnType() != InputStream.class) continue;
-                        method.setAccessible(true);
-                        Object value = method.invoke(null, path);
-                        if (value instanceof InputStream) return (InputStream) value;
-                    } catch (NoSuchMethodException ignored) { }
-                }
                 for (Method method : type.getDeclaredMethods()) {
                     if (!Modifier.isStatic(method.getModifiers())
                             || method.getReturnType() != InputStream.class) continue;
@@ -386,6 +374,42 @@ final class ChatVideoPathResolver {
             }
         }
         return null;
+    }
+
+    private static void dumpVfsSignatures(ClassLoader loader, String className) {
+        try {
+            Class<?> type = Class.forName(className, false, loader);
+            StringBuilder out = new StringBuilder("[video-resolver] VFS signatures ")
+                    .append(className).append(" super=")
+                    .append(type.getSuperclass() == null ? "null" : type.getSuperclass().getName())
+                    .append(" interfaces=");
+            for (Class<?> itf : type.getInterfaces()) out.append(itf.getName()).append(',');
+            int shown = 0;
+            for (Method method : type.getDeclaredMethods()) {
+                Class<?>[] params = method.getParameterTypes();
+                boolean relevant = method.getReturnType() == InputStream.class;
+                for (Class<?> param : params) {
+                    if (param == String.class || InputStream.class.isAssignableFrom(param)
+                            || param.getName().contains("VFS") || param.getName().contains("FileSystem")) {
+                        relevant = true;
+                    }
+                }
+                if (!relevant || shown >= 35) continue;
+                out.append(" | ").append(Modifier.isStatic(method.getModifiers()) ? "static " : "")
+                        .append(method.getName()).append('(');
+                for (int i = 0; i < params.length; i++) {
+                    if (i > 0) out.append(',');
+                    out.append(params[i].getSimpleName());
+                }
+                out.append("):").append(method.getReturnType().getSimpleName());
+                shown++;
+            }
+            out.append(" [shown=").append(shown).append(']');
+            ChatMomentsShare.resolverDiagnostic(out.toString());
+        } catch (Throwable error) {
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] VFS signatures "
+                    + className + " unavailable=" + error.getClass().getSimpleName());
+        }
     }
 
     private static String createThumbnail(Context context, File video) {
