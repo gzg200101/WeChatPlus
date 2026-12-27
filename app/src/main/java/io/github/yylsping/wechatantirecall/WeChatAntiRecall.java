@@ -26,6 +26,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
 import android.view.View;
+import android.widget.Toast;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -740,12 +741,212 @@ public final class WeChatAntiRecall extends XposedModule {
         if (hooks == 0) chatMomentsShare3204ProbeInstalled.set(false);
     }
 
+
+    /**
+     * WCX-inspired Moments-to-Moments repost entry.
+     * First migration slice: resolve the native TimeLineObject and repost text-only
+     * posts through WeChat's own SnsUploadUI. Media posts are deliberately excluded
+     * until the WCX media resolver is ported as a separate step.
+     */
+    private final AtomicBoolean snsRepostHooksInstalled = new AtomicBoolean(false);
+
+    private void installSnsRepostHooks(ClassLoader loader) {
+        if (loader == null || !snsRepostHooksInstalled.compareAndSet(false, true)) return;
+        org.luckypray.dexkit.DexKitBridge bridge = null;
+        int installed = 0;
+        try {
+            System.loadLibrary("dexkit");
+            bridge = org.luckypray.dexkit.DexKitBridge.create(
+                    hostContext.getApplicationInfo().sourceDir);
+            org.luckypray.dexkit.query.FindMethod query =
+                    new org.luckypray.dexkit.query.FindMethod();
+            org.luckypray.dexkit.query.matchers.MethodMatcher matcher =
+                    new org.luckypray.dexkit.query.matchers.MethodMatcher();
+            matcher.usingStrings(java.util.Arrays.asList(
+                    "MicroMsg.TimelineOnCreateContextMenuListener",
+                    "onMMCreateContextMenu error"));
+            query.matcher(matcher);
+            for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(query)) {
+                Method method;
+                try { method = data.getMethodInstance(loader); }
+                catch (Throwable ignored) { continue; }
+                Class<?>[] p = method.getParameterTypes();
+                if (!"onCreateContextMenu".equals(method.getName())
+                        || method.getReturnType() != void.class || p.length != 3
+                        || !android.view.ContextMenu.class.isAssignableFrom(p[0])
+                        || !View.class.isAssignableFrom(p[1])
+                        || !"android.view.ContextMenu$ContextMenuInfo".equals(p[2].getName())) {
+                    continue;
+                }
+                method.setAccessible(true);
+                hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.sns-repost.menu-create")
+                        .intercept(chain -> {
+                            Object result = chain.proceed();
+                            try {
+                                Object rawMenu = chain.getArg(0);
+                                Object rawView = chain.getArg(1);
+                                if (!(rawMenu instanceof android.view.ContextMenu)
+                                        || !(rawView instanceof View)) return result;
+                                final View anchor = (View) rawView;
+                                final Object timeline = findSnsTimeline(
+                                        new Object[]{rawView, chain.getThisObject(), chain.getArg(2)},
+                                        loader, 0, new java.util.IdentityHashMap<>());
+                                if (timeline == null) return result;
+                                final String text = readSnsText(timeline);
+                                final Object content = readNamedField(timeline, "ContentObj");
+                                final int snsType = readNumericField(content, "e");
+                                // Avoid offering a misleading action for image/video posts
+                                // until their original local media is resolved.
+                                if (text.trim().isEmpty() || hasSnsMedia(content)) return result;
+                                android.view.MenuItem item =
+                                        ((android.view.ContextMenu) rawMenu).add(
+                                                0, 0x57504331, 900, "转发到朋友圈");
+                                item.setOnMenuItemClickListener(clicked -> {
+                                    try {
+                                        Activity activity = findActivity(anchor.getContext());
+                                        if (activity == null || activity.isFinishing()
+                                                || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+                                            return true;
+                                        }
+                                        Intent intent = new Intent();
+                                        intent.setClassName(TARGET_PACKAGE,
+                                                "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
+                                        intent.putExtra("Ksnsupload_type", 9);
+                                        intent.putExtra("Kdescription", text);
+                                        activity.startActivity(intent);
+                                    } catch (Throwable error) {
+                                        info("[SnsRepost] open editor failed: "
+                                                + error.getClass().getSimpleName());
+                                        Toast.makeText(anchor.getContext(),
+                                                "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
+                                    }
+                                    return true;
+                                });
+                                info("[SnsRepost] text post menu added; type=" + snsType);
+                            } catch (Throwable error) {
+                                info("[SnsRepost] menu injection skipped: "
+                                        + error.getClass().getSimpleName());
+                            }
+                            return result;
+                        });
+                installed++;
+            }
+            info("[SnsRepost] WCX menu-create hooks installed=" + installed);
+        } catch (Throwable error) {
+            info("[SnsRepost] hook install failed: " + error.getClass().getSimpleName());
+            snsRepostHooksInstalled.set(false);
+        } finally {
+            if (bridge != null) try { bridge.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static Activity findActivity(Context context) {
+        Context current = context;
+        for (int i = 0; i < 8 && current != null; i++) {
+            if (current instanceof Activity) return (Activity) current;
+            if (current instanceof android.content.ContextWrapper) {
+                current = ((android.content.ContextWrapper) current).getBaseContext();
+            } else break;
+        }
+        return null;
+    }
+
+    private static Object findSnsTimeline(Object[] roots, ClassLoader loader, int depth,
+            java.util.IdentityHashMap<Object, Boolean> seen) {
+        if (roots == null || depth > 5) return null;
+        for (Object value : roots) {
+            if (value == null || seen.put(value, Boolean.TRUE) != null) continue;
+            if ("com.tencent.mm.protocal.protobuf.TimeLineObject".equals(value.getClass().getName())) {
+                return value;
+            }
+            if (value instanceof View) {
+                Object found = findSnsTimeline(new Object[]{((View) value).getTag()}, loader,
+                        depth + 1, seen);
+                if (found != null) return found;
+            }
+            Class<?> type = value.getClass();
+            String name = type.getName();
+            if (name.startsWith("java.") || name.startsWith("android.")
+                    || name.startsWith("kotlin.")) continue;
+            for (Class<?> current = type; current != null && current != Object.class;
+                    current = current.getSuperclass()) {
+                for (Method candidate : current.getDeclaredMethods()) {
+                    if (Modifier.isStatic(candidate.getModifiers())
+                            || candidate.getParameterTypes().length != 0
+                            || !"com.tencent.mm.protocal.protobuf.TimeLineObject"
+                                    .equals(candidate.getReturnType().getName())) continue;
+                    try {
+                        candidate.setAccessible(true);
+                        Object found = candidate.invoke(value);
+                        if (found != null) return found;
+                    } catch (Throwable ignored) { }
+                }
+                for (Field field : current.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                    try {
+                        field.setAccessible(true);
+                        Object nested = field.get(value);
+                        Object found = findSnsTimeline(new Object[]{nested}, loader,
+                                depth + 1, seen);
+                        if (found != null) return found;
+                    } catch (Throwable ignored) { }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object readNamedField(Object source, String name) {
+        if (source == null) return null;
+        for (Class<?> current = source.getClass(); current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            try {
+                Field field = current.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(source);
+            } catch (Throwable ignored) { }
+        }
+        return null;
+    }
+
+    private static int readNumericField(Object source, String name) {
+        Object value = readNamedField(source, name);
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    private static String readSnsText(Object timeline) {
+        Object value = readNamedField(timeline, "ContentDesc");
+        return value instanceof String ? (String) value : "";
+    }
+
+    private static boolean hasSnsMedia(Object content) {
+        if (content == null) return false;
+        for (Class<?> current = content.getClass(); current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())
+                        || !java.util.Collection.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(content);
+                    if (value instanceof java.util.Collection && !((java.util.Collection<?>) value).isEmpty()) {
+                        return true;
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }
+        return false;
+    }
+
     private void installChatMomentsShareHooks(long versionCode) {
         if (versionCode != 3202L && versionCode != 3204L) {
             info("[ChatMomentsShare] skipped: unsupported versionCode=" + versionCode);
             return;
         }
         if (!chatMomentsShareHooksInstalled.compareAndSet(false, true)) return;
+        installSnsRepostHooks(hostClassLoader);
         int longPressHooks = 0;
         int popupHooks = 0;
         try {
