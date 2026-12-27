@@ -866,34 +866,65 @@ public final class WeChatAntiRecall extends XposedModule {
                 installed++;
             }
 
-            // WCX-compatible dispatch: WeChat handles ContextMenu selections in
-            // onMMMenuItemSelected; MenuItem.setOnMenuItemClickListener is not
-            // invoked reliably by the ImproveTimeline implementation.
-            org.luckypray.dexkit.query.FindMethod clickQuery =
+            // Port WCX SnsContextMenuLocator exactly: query each Improve callback
+            // anchor independently. The callback implementations are R8-moved into
+            // zk4 on WeChat 8.0.80, so do not restrict declaringClass to sns.*.
+            java.util.LinkedHashSet<Method> clickMethods = new java.util.LinkedHashSet<>();
+            org.luckypray.dexkit.query.FindMethod legacyClickQuery =
                     new org.luckypray.dexkit.query.FindMethod();
-            org.luckypray.dexkit.query.matchers.MethodMatcher clickMatcher =
+            org.luckypray.dexkit.query.matchers.MethodMatcher legacyClickMatcher =
                     new org.luckypray.dexkit.query.matchers.MethodMatcher();
-            clickMatcher.usingStrings(java.util.Arrays.asList(
+            legacyClickMatcher.usingStrings(java.util.Arrays.asList(
                     "delete comment fail!!! snsInfo is null",
                     "send photo fail, mediaObj is null",
-                    "mediaObj is null, send failed!",
+                    "mediaObj is null, send failed!"));
+            legacyClickQuery.matcher(legacyClickMatcher);
+            try {
+                for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(legacyClickQuery)) {
+                    try { clickMethods.add(data.getMethodInstance(loader)); }
+                    catch (Throwable ignored) { }
+                }
+            } catch (Throwable queryError) {
+                info("[SnsRepost][WCX] legacy click locator failed: "
+                        + queryError.getClass().getSimpleName());
+            }
+
+            String[] improveClickAnchors = {
                     "com.tencent.mm.plugin.sns.ui.improve.item.click.BaseImproveClick$register$2",
                     "com.tencent.mm.plugin.sns.ui.improve.item.click.BaseImproveClick$register$3",
-                    "com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveMultiPhotoClick$register$1$1$1"));
-            clickQuery.matcher(clickMatcher);
+                    "com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveMultiPhotoClick$register$1$1$1"
+            };
+            for (String anchor : improveClickAnchors) {
+                org.luckypray.dexkit.query.FindMethod clickQuery =
+                        new org.luckypray.dexkit.query.FindMethod();
+                org.luckypray.dexkit.query.matchers.MethodMatcher clickMatcher =
+                        new org.luckypray.dexkit.query.matchers.MethodMatcher();
+                clickMatcher.usingStrings(java.util.Arrays.asList(
+                        "onMMMenuItemSelected", anchor));
+                clickQuery.matcher(clickMatcher);
+                try {
+                    int before = clickMethods.size();
+                    for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(clickQuery)) {
+                        try { clickMethods.add(data.getMethodInstance(loader)); }
+                        catch (Throwable ignored) { }
+                    }
+                    info("[SnsRepost][WCX] click locator anchor=" + anchor
+                            + " added=" + (clickMethods.size() - before));
+                } catch (Throwable queryError) {
+                    info("[SnsRepost][WCX] click locator failed anchor=" + anchor
+                            + " error=" + queryError.getClass().getSimpleName());
+                }
+            }
+
             int clickInstalled = 0;
-            for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(clickQuery)) {
-                Method method;
-                try { method = data.getMethodInstance(loader); }
-                catch (Throwable ignored) { continue; }
+            for (Method method : clickMethods) {
                 Class<?>[] p = method.getParameterTypes();
                 if (!"onMMMenuItemSelected".equals(method.getName())
                         || method.getReturnType() != void.class || p.length != 2
                         || !android.view.MenuItem.class.isAssignableFrom(p[0])
-                        || p[1] != int.class
-                        || !method.getDeclaringClass().getName().startsWith("com.tencent.mm.plugin.sns.")) {
-                    continue;
-                }
+                        || p[1] != int.class || Modifier.isAbstract(method.getModifiers())
+                        || Modifier.isNative(method.getModifiers())
+                        || method.getDeclaringClass().isInterface()) continue;
                 method.setAccessible(true);
                 try {
                     hook(method)
@@ -957,6 +988,7 @@ public final class WeChatAntiRecall extends XposedModule {
                             + hookError.getClass().getSimpleName());
                 }
             }
+            info("[SnsRepost][WCX] native menu click candidates=" + clickMethods.size());
             info("[SnsRepost][WCX] native menu click hooks installed=" + clickInstalled);
             info("[SnsRepost] WCX menu-create hooks installed=" + installed);
         } catch (Throwable error) {
