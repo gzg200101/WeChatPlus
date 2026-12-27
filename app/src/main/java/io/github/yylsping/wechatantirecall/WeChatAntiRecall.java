@@ -802,11 +802,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                 final String text = readSnsText(timeline);
                                 final Object content = readNamedField(timeline, "ContentObj");
                                 final int snsType = readNumericField(content, "e");
-                                // Text posts keep the original Build #363 path.
-                                // Image/video posts are offered only for the WCX-confirmed types.
-                                final boolean mediaPost = hasSnsMedia(content);
-                                if (mediaPost ? (snsType != 1 && snsType != 15)
-                                        : text.trim().isEmpty()) return result;
+                                // This menu belongs to a Moments timeline post, never a chat message.
+                                // Keep the proven #363 text path untouched and use WCX media types.
+                                final boolean mediaPost = hasSnsMedia(content)
+                                        && (snsType == 1 || snsType == 54
+                                                || snsType == 15 || snsType == 5);
+                                if (!mediaPost && text.trim().isEmpty()) return result;
                                 android.view.MenuItem item =
                                         ((android.view.ContextMenu) rawMenu).add(
                                                 0, 0x57504331, 900, "转发到朋友圈");
