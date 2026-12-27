@@ -283,9 +283,65 @@ public final class ChatMomentsShare {
             if ("image".equals(selectedNativeKind)
                     && "com.tencent.mm.storage.f9".equals(type.getName())) {
                 logImageMessageIdentity(message);
+                logImageMessageClassShape(type);
             }
         } catch (Throwable error) {
             diagnostic("[native-message] capture failed kind="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Read-only structural probe for the 8.0.80 message model hierarchy.
+     * Emits member signatures only (never field values, message text or paths).
+     * Numeric zero-argument methods and primitive numeric fields are included
+     * because obfuscated server-message identifiers may not have descriptive names.
+     */
+    private static void logImageMessageClassShape(Class<?> start) {
+        try {
+            Class<?> current = start;
+            int depth = 0;
+            int emitted = 0;
+            while (current != null && current != Object.class && depth < 6) {
+                StringBuilder line = new StringBuilder();
+                line.append("[image-class-shape] depth=").append(depth)
+                        .append(" class=").append(current.getName());
+                java.lang.reflect.Field[] fields = current.getDeclaredFields();
+                for (java.lang.reflect.Field field : fields) {
+                    if (emitted >= 90) break;
+                    Class<?> ft = field.getType();
+                    if (ft.isPrimitive() || field.getName().toLowerCase(java.util.Locale.ROOT)
+                            .matches(".*(msg|svr|server|id).*")) {
+                        line.append(" field=").append(field.getName())
+                                .append(":").append(ft.getName());
+                        emitted++;
+                    }
+                }
+                diagnostic(line.toString());
+                line.setLength(0);
+                line.append("[image-class-methods] depth=").append(depth)
+                        .append(" class=").append(current.getName());
+                java.lang.reflect.Method[] methods = current.getDeclaredMethods();
+                for (java.lang.reflect.Method method : methods) {
+                    if (emitted >= 90) break;
+                    if (method.getParameterTypes().length == 0) {
+                        Class<?> rt = method.getReturnType();
+                        String name = method.getName().toLowerCase(java.util.Locale.ROOT);
+                        if (rt == long.class || rt == int.class || rt == Long.class
+                                || rt == Integer.class || name.matches(".*(msg|svr|server|id).*")) {
+                            line.append(" method=").append(method.getName())
+                                    .append("():").append(rt.getName());
+                            emitted++;
+                        }
+                    }
+                }
+                diagnostic(line.toString());
+                current = current.getSuperclass();
+                depth++;
+                if (emitted >= 90) break;
+            }
+        } catch (Throwable error) {
+            diagnostic("[image-class-shape] failed="
                     + error.getClass().getSimpleName());
         }
     }
