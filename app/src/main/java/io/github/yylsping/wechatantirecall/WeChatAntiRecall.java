@@ -776,9 +776,7 @@ public final class WeChatAntiRecall extends XposedModule {
                             .setId("wechatplus.chatmoments.video-message-bind")
                             .intercept(chain -> {
                                 try {
-                                    Object[] arguments = chain.getArgs();
-                                    Object message = arguments != null && arguments.length > 1
-                                            ? arguments[1] : null;
+                                    Object message = chain.getArg(1);
                                     if (message != null
                                             && nativeMessageClass.isInstance(message)) {
                                         Object rawType = null;
