@@ -923,6 +923,45 @@ public final class WeChatAntiRecall extends XposedModule {
                                                                 + scanError.getClass().getSimpleName());
                                                     }
                                                 }
+                                                // The live f9 model has no populated String fields, but its
+                                                // zero-argument String getters may resolve media metadata from
+                                                // backing records. Invoke only String/CharSequence getters and
+                                                // log shape metadata, never returned text or file paths.
+                                                int stringGetterCount = 0;
+                                                for (Method getter : model.getClass().getDeclaredMethods()) {
+                                                    if (Modifier.isStatic(getter.getModifiers())
+                                                            || getter.getParameterTypes().length != 0
+                                                            || (!String.class.isAssignableFrom(getter.getReturnType())
+                                                                    && !CharSequence.class.isAssignableFrom(getter.getReturnType()))) {
+                                                        continue;
+                                                    }
+                                                    if (stringGetterCount++ >= 40) break;
+                                                    try {
+                                                        getter.setAccessible(true);
+                                                        Object getterValue = getter.invoke(model);
+                                                        String getterText = getterValue == null ? null : getterValue.toString();
+                                                        String lowerGetterText = getterText == null ? ""
+                                                                : getterText.toLowerCase(java.util.Locale.ROOT);
+                                                        String getterExtension = "none";
+                                                        int getterDot = lowerGetterText.lastIndexOf('.');
+                                                        if (getterDot >= 0 && lowerGetterText.length() - getterDot <= 6) {
+                                                            getterExtension = lowerGetterText.substring(getterDot);
+                                                        }
+                                                        info("[ChatMomentsShare][image-model-string-getter] method="
+                                                                + getter.getName()
+                                                                + " null=" + (getterText == null)
+                                                                + " length=" + (getterText == null ? -1 : getterText.length())
+                                                                + " pathLike=" + (getterText != null
+                                                                        && (getterText.contains("/") || getterText.contains("\\\\")
+                                                                                || lowerGetterText.startsWith("file:")
+                                                                                || lowerGetterText.startsWith("https:")))
+                                                                + " extension=" + getterExtension);
+                                                    } catch (Throwable getterError) {
+                                                        info("[ChatMomentsShare][image-model-string-getter] method="
+                                                                + getter.getName() + " probe="
+                                                                + getterError.getClass().getSimpleName());
+                                                    }
+                                                }
                                                 for (String relationName : new String[]{"r2", "s2", "t2", "u2"}) {
                                                     try {
                                                         Field relation = model.getClass()
