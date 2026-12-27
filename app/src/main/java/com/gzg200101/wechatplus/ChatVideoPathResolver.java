@@ -403,6 +403,70 @@ final class ChatVideoPathResolver {
                 }
             }
         }
+
+        // The user's WeChat 8.0.80 build (3204) has the w6/p6 classes, but
+        // unlike the WCX reference build their E/F(String) methods are not
+        // exposed by ordinary reflection. Resolve the equivalent VFS factory
+        // from DEX instead of assuming the obfuscated owner class is identical.
+        DexKitBridge bridge = null;
+        try {
+            bridge = DexKitBridge.create(context.getApplicationInfo().sourceDir);
+            for (String methodName : new String[]{"E", "F"}) {
+                FindMethod query = new FindMethod();
+                MethodMatcher matcher = new MethodMatcher();
+                matcher.name(methodName);
+                matcher.paramTypes(String.class);
+                query.matcher(matcher);
+                for (MethodData data : bridge.findMethod(query)) {
+                    try {
+                        Method method = data.getMethodInstance(loader);
+                        if (!Modifier.isStatic(method.getModifiers())
+                                || method.getParameterTypes().length != 1
+                                || method.getParameterTypes()[0] != String.class) continue;
+                        method.setAccessible(true);
+                        Object value = method.invoke(null, path);
+                        if (value instanceof InputStream) {
+                            ChatMomentsShare.resolverDiagnostic("[video-resolver] WCX VFS DexKit "
+                                    + method.getDeclaringClass().getName() + "#" + methodName
+                                    + " opened InputStream");
+                            return (InputStream) value;
+                        }
+                    } catch (Throwable ignored) { }
+                }
+            }
+
+            FindMethod query = new FindMethod();
+            MethodMatcher matcher = new MethodMatcher();
+            matcher.paramTypes(String.class);
+            matcher.returnType(InputStream.class.getName());
+            query.matcher(matcher);
+            int candidates = 0;
+            for (MethodData data : bridge.findMethod(query)) {
+                try {
+                    Method method = data.getMethodInstance(loader);
+                    if (!Modifier.isStatic(method.getModifiers())
+                            || method.getParameterTypes().length != 1
+                            || method.getParameterTypes()[0] != String.class) continue;
+                    String owner = method.getDeclaringClass().getName();
+                    if (!owner.toLowerCase(java.util.Locale.ROOT).contains("vfs")) continue;
+                    candidates++;
+                    method.setAccessible(true);
+                    Object value = method.invoke(null, path);
+                    if (value instanceof InputStream) {
+                        ChatMomentsShare.resolverDiagnostic("[video-resolver] WCX VFS DexKit signature "
+                                + owner + "#" + method.getName() + " opened InputStream");
+                        return (InputStream) value;
+                    }
+                } catch (Throwable ignored) { }
+            }
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] WCX VFS DexKit signature candidates="
+                    + candidates);
+        } catch (Throwable error) {
+            ChatMomentsShare.resolverDiagnostic("[video-resolver] WCX VFS DexKit failed="
+                    + error.getClass().getSimpleName());
+        } finally {
+            if (bridge != null) try { bridge.close(); } catch (Throwable ignored) { }
+        }
         return null;
     }
 
