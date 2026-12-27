@@ -671,7 +671,7 @@ public final class ChatMomentsShare {
         Class<?> current = source.getClass();
         while (current != null && current != Object.class) {
             for (Field field : current.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
                 try {
                     field.setAccessible(true);
                     Object found = resolveNativeMessageObject(
@@ -680,7 +680,7 @@ public final class ChatMomentsShare {
                 } catch (Throwable ignored) { }
             }
             for (Method method : current.getDeclaredMethods()) {
-                if (Modifier.isStatic(method.getModifiers())
+                if (java.lang.reflect.Modifier.isStatic(method.getModifiers())
                         || method.getParameterTypes().length != 0
                         || !method.getReturnType().getName().startsWith("com.tencent.mm.storage.")) {
                     continue;
