@@ -27,7 +27,9 @@ final class ChatImagePathResolver {
     private static volatile Method bestPathMethod;
     private static volatile Method storageGetterMethod;
     private static volatile Method tokenPathMethod;
+    private static volatile Method serviceGetterMethod;
     private static volatile ClassLoader resolvedFor;
+    private static volatile boolean resolutionComplete;
 
     static {
         System.loadLibrary("dexkit");
@@ -77,10 +79,11 @@ final class ChatImagePathResolver {
     }
 
     private static synchronized void ensureMethods(Context context, ClassLoader loader) {
-        if (resolvedFor == loader && bestPathMethod != null) return;
+        if (resolvedFor == loader && resolutionComplete) return;
         Method best = null;
         Method getter = null;
         Method token = null;
+        Method serviceGetter = null;
         DexKitBridge bridge = null;
         try {
             bridge = DexKitBridge.create(context.getApplicationInfo().sourceDir);
@@ -124,6 +127,26 @@ final class ChatImagePathResolver {
                 }
             }
 
+            // WCX WeChatInternalServices fallback: image storage may be registered
+            // in the service container rather than exposed by a static getter.
+            FindMethod serviceQuery = new FindMethod();
+            MethodMatcher serviceMatcher = new MethodMatcher();
+            serviceMatcher.usingStrings(Collections.singletonList("calling getService(...)"));
+            serviceQuery.matcher(serviceMatcher);
+            for (MethodData data : bridge.findMethod(serviceQuery)) {
+                try {
+                    Method candidate = data.getMethodInstance(loader);
+                    Class<?>[] params = candidate.getParameterTypes();
+                    if (Modifier.isStatic(candidate.getModifiers())
+                            && params.length == 1 && params[0] == Class.class
+                            && candidate.getReturnType() != void.class) {
+                        serviceGetter = candidate;
+                        serviceGetter.setAccessible(true);
+                        break;
+                    }
+                } catch (Throwable ignored) { }
+            }
+
             FindMethod tokenQuery = new FindMethod();
             MethodMatcher tokenMatcher = new MethodMatcher();
             tokenMatcher.usingStrings(Arrays.asList(
@@ -153,14 +176,48 @@ final class ChatImagePathResolver {
         bestPathMethod = best;
         storageGetterMethod = getter;
         tokenPathMethod = token;
+        serviceGetterMethod = serviceGetter;
         resolvedFor = loader;
+        resolutionComplete = true;
     }
 
     private static Object imageStorage(Class<?> storageClass) {
+        if (storageClass == null) return null;
         Method getter = storageGetterMethod;
-        if (getter == null || getter.getReturnType() != storageClass) return null;
+        if (getter != null && Modifier.isStatic(getter.getModifiers())
+                && getter.getParameterTypes().length == 0
+                && getter.getReturnType() == storageClass) {
+            try {
+                Object storage = getter.invoke(null);
+                if (storageClass.isInstance(storage)) return storage;
+            } catch (Throwable ignored) { }
+        }
+        // Match WCX's WeChatInternalServices.getService(): try the concrete
+        // storage class, then implemented interfaces and superclasses.
+        Method serviceGetter = serviceGetterMethod;
+        if (serviceGetter == null || !Modifier.isStatic(serviceGetter.getModifiers())
+                || serviceGetter.getParameterTypes().length != 1
+                || serviceGetter.getParameterTypes()[0] != Class.class) return null;
+        return serviceInstanceByClass(serviceGetter, storageClass, storageClass,
+                new java.util.HashSet<Class<?>>());
+    }
+
+    private static Object serviceInstanceByClass(Method getter, Class<?> owner,
+            Class<?> candidate, java.util.Set<Class<?>> visited) {
+        if (candidate == null || candidate == Object.class || !visited.add(candidate)) return null;
+        Object direct = invokeServiceGetter(getter, candidate, owner);
+        if (direct != null) return direct;
+        for (Class<?> itf : candidate.getInterfaces()) {
+            Object fromInterface = serviceInstanceByClass(getter, owner, itf, visited);
+            if (fromInterface != null) return fromInterface;
+        }
+        return serviceInstanceByClass(getter, owner, candidate.getSuperclass(), visited);
+    }
+
+    private static Object invokeServiceGetter(Method getter, Class<?> serviceClass, Class<?> owner) {
         try {
-            return getter.invoke(null);
+            Object value = getter.invoke(null, serviceClass);
+            return value != null && owner.isInstance(value) ? value : null;
         } catch (Throwable ignored) {
             return null;
         }
