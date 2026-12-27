@@ -969,8 +969,10 @@ public final class WeChatAntiRecall extends XposedModule {
     // the stable text-sharing popup path.
     private static final int CHAT_MEDIA_FORWARD_MENU_ID = 0x57435049;
     private final AtomicBoolean chatMediaMenuHooksInstalled = new AtomicBoolean(false);
-    private final Map<MenuItem, ChatMediaMenuBinding> chatMediaMenuBindings =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    // WCX's proven selection model: the native click handler resolves the message
+    // from the View captured during menu creation, rather than MenuItem identity.
+    private volatile java.lang.ref.WeakReference<View> currentChatMediaView =
+            new java.lang.ref.WeakReference<>(null);
 
     private static final class ChatMediaMenuBinding {
         final View anchor;
@@ -1023,6 +1025,10 @@ public final class WeChatAntiRecall extends XposedModule {
                                 Object rawView = chain.getArg(1);
                                 if (!(rawMenu instanceof Menu) || !(rawView instanceof View)) return result;
                                 View anchor = (View) rawView;
+                                // Match WCX: the native selection callback obtains the exact
+                                // row view captured at menu creation; it does not depend on
+                                // MenuItem listener delivery or MenuItem object identity.
+                                currentChatMediaView = new java.lang.ref.WeakReference<>(anchor);
                                 Object message = resolveChatNativeMessage(anchor.getTag(), loader, 0,
                                         new java.util.IdentityHashMap<>());
                                 int type = readChatNativeType(message);
@@ -1030,28 +1036,33 @@ public final class WeChatAntiRecall extends XposedModule {
                                 Menu menu = (Menu) rawMenu;
                                 MenuItem item = menu.findItem(CHAT_MEDIA_FORWARD_MENU_ID);
                                 if (item == null) {
-                                    item = menu.add(0, CHAT_MEDIA_FORWARD_MENU_ID, 0, "转发到朋友圈");
-                                }
-                                chatMediaMenuBindings.put(item, new ChatMediaMenuBinding(anchor, message));
-                                // Dispatch from the MenuItem itself. Do not rely solely on
-                                // the obfuscated ContextMenu selection callback: if DexKit
-                                // misses that callback, the visible item otherwise does nothing.
-                                item.setOnMenuItemClickListener(clicked -> {
-                                    ChatMediaMenuBinding binding =
-                                            chatMediaMenuBindings.remove(clicked);
-                                    if (binding == null) {
-                                        info("[ChatMomentsShare][WCX-menu] direct click has no message binding");
-                                        return true;
+                                    android.graphics.drawable.Drawable icon =
+                                            anchor.getContext().getDrawable(android.R.drawable.ic_menu_share);
+                                    Method addItem = null;
+                                    for (Class<?> c = menu.getClass(); c != null && c != Object.class && addItem == null;
+                                            c = c.getSuperclass()) {
+                                        for (Method candidate : c.getDeclaredMethods()) {
+                                            Class<?>[] p = candidate.getParameterTypes();
+                                            if (p.length == 3 && (p[0] == int.class || p[0] == Integer.class)
+                                                    && CharSequence.class.isAssignableFrom(p[1])
+                                                    && android.graphics.drawable.Drawable.class.isAssignableFrom(p[2])
+                                                    && MenuItem.class.isAssignableFrom(candidate.getReturnType())) {
+                                                candidate.setAccessible(true);
+                                                addItem = candidate;
+                                                break;
+                                            }
+                                        }
                                     }
-                                    info("[ChatMomentsShare][WCX-menu] direct click dispatch type="
-                                            + readChatNativeType(binding.message));
-                                    ChatMomentsShare.shareNativeMessage(
-                                            binding.anchor, binding.message);
-                                    return true;
-                                });
+                                    if (addItem != null) {
+                                        item = (MenuItem) addItem.invoke(menu, CHAT_MEDIA_FORWARD_MENU_ID,
+                                                "分享到朋友圈", icon);
+                                    } else {
+                                        item = menu.add(0, CHAT_MEDIA_FORWARD_MENU_ID, 0, "分享到朋友圈");
+                                    }
+                                }
                                 info("[ChatMomentsShare][WCX-menu] media item bound type=" + type
                                         + " messageClass=" + message.getClass().getName()
-                                        + " directClick=true");
+                                        + " dispatch=WCX-select-handler");
                             } catch (Throwable error) {
                                 info("[ChatMomentsShare][WCX-menu] create skipped: "
                                         + error.getClass().getSimpleName());
@@ -1087,12 +1098,23 @@ public final class WeChatAntiRecall extends XposedModule {
                             Object first = chain.getArg(0);
                             if (first instanceof MenuItem
                                     && ((MenuItem) first).getItemId() == CHAT_MEDIA_FORWARD_MENU_ID) {
-                                ChatMediaMenuBinding binding = chatMediaMenuBindings.remove((MenuItem) first);
-                                if (binding == null) {
-                                    info("[ChatMomentsShare][WCX-menu] click has no message binding");
+                                View anchor = currentChatMediaView.get();
+                                if (anchor == null) {
+                                    info("[ChatMomentsShare][WCX-menu] native select has no current row view");
                                     return null;
                                 }
-                                ChatMomentsShare.shareNativeMessage(binding.anchor, binding.message);
+                                Object message = resolveChatNativeMessage(anchor.getTag(), loader, 0,
+                                        new java.util.IdentityHashMap<>());
+                                int type = readChatNativeType(message);
+                                info("[ChatMomentsShare][WCX-menu] native select dispatch type=" + type
+                                        + " row=" + anchor.getClass().getName());
+                                currentChatMediaView = new java.lang.ref.WeakReference<>(null);
+                                if (message == null || (type != 3 && type != 43 && type != 62)) {
+                                    Toast.makeText(anchor.getContext(), "未能读取这条图片或视频消息，请重新长按媒体消息",
+                                            Toast.LENGTH_SHORT).show();
+                                    return null;
+                                }
+                                ChatMomentsShare.shareNativeMessage(anchor, message);
                                 return null;
                             }
                             return chain.proceed();
