@@ -15,6 +15,9 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.IdentityHashMap;
 
 /**
  * Minimal port of wcx's native image resolver:
@@ -38,44 +41,183 @@ final class ChatImagePathResolver {
     private ChatImagePathResolver() {}
 
     static String resolve(Context context, ClassLoader loader, Object nativeMessage) {
+        if (nativeMessage == null) return "";
+        return resolve(context, loader, nativeMessage,
+                readString(nativeMessage, "getContent", "field_content", "content"),
+                readString(nativeMessage, "getImgPath", "field_imgPath", "imgPath"));
+    }
+
+    /**
+     * WCX WeChatRetransmitPayloadFactory.resolveImagePath port:
+     * try every native storage-message candidate, then direct imgPath values,
+     * then resolve the image token through the image storage API; choose the
+     * largest materialized file rather than trusting the first thumbnail.
+     */
+    static String resolve(Context context, ClassLoader loader, Object nativeMessage,
+            String messageContent, String imagePath) {
         if (context == null || loader == null || nativeMessage == null) return "";
         try {
             ensureMethods(context, loader);
-            Method best = bestPathMethod;
-            if (best != null && best.getParameterTypes()[0].isInstance(nativeMessage)) {
-                Object storage = imageStorage(best.getDeclaringClass());
-                if (storage != null) {
-                    Object value = best.invoke(storage, nativeMessage);
-                    String readable = materialize(context, best.getDeclaringClass().getClassLoader(),
-                            value instanceof String ? (String) value : "");
-                    if (!TextUtils.isEmpty(readable)) return readable;
-                }
+            LinkedHashSet<String> tokens = new LinkedHashSet<>();
+            addToken(tokens, imagePath);
+            addToken(tokens, xmlValue(messageContent, "imgpath", true));
+            addToken(tokens, xmlValue(messageContent, "imgpath", false));
+
+            LinkedHashSet<String> paths = new LinkedHashSet<>();
+            for (Object candidate : nativeMessageCandidates(nativeMessage)) {
+                String best = resolveBestAvailablePath(context, candidate);
+                if (!TextUtils.isEmpty(best)) paths.add(best);
+                addToken(tokens, readString(candidate, "getImgPath", "field_imgPath", "imgPath"));
             }
 
-            String token = extractImagePathToken(nativeMessage);
-            Method tokenMethod = tokenPathMethod;
-            if (!TextUtils.isEmpty(token) && tokenMethod != null) {
-                Object storage = imageStorage(tokenMethod.getDeclaringClass());
-                if (storage != null) {
-                    String bestReadable = "";
-                    for (boolean original : new boolean[]{true, false}) {
-                        Object value = tokenMethod.invoke(storage, token, original);
-                        String readable = materialize(context,
-                                tokenMethod.getDeclaringClass().getClassLoader(),
-                                value instanceof String ? (String) value : "");
-                        if (!TextUtils.isEmpty(readable)
-                                && (bestReadable.isEmpty()
-                                || new File(readable).length() > new File(bestReadable).length())) {
-                            bestReadable = readable;
-                        }
-                    }
-                    return bestReadable;
+            for (String token : tokens) {
+                File direct = new File(token);
+                if (direct.isFile() && direct.length() > 0L) paths.add(direct.getAbsolutePath());
+            }
+            for (String token : tokens) {
+                String resolved = resolvePathToken(context, loader, token);
+                if (!TextUtils.isEmpty(resolved)) paths.add(resolved);
+            }
+
+            String largest = "";
+            long largestBytes = -1L;
+            for (String path : paths) {
+                File file = new File(path);
+                if (file.isFile() && file.length() > largestBytes) {
+                    largest = file.getAbsolutePath();
+                    largestBytes = file.length();
                 }
             }
+            return largest;
         } catch (Throwable ignored) {
-            // Keep failures local to this optional feature; never affect WeChat.
+            return "";
         }
-        return "";
+    }
+
+    private static String resolveBestAvailablePath(Context context, Object nativeMessage) {
+        Method best = bestPathMethod;
+        if (nativeMessage == null || best == null
+                || best.getParameterTypes().length != 1
+                || !best.getParameterTypes()[0].isInstance(nativeMessage)) return "";
+        try {
+            Object storage = imageStorage(best.getDeclaringClass());
+            if (storage == null) return "";
+            Object value = best.invoke(storage, nativeMessage);
+            return materialize(context, best.getDeclaringClass().getClassLoader(),
+                    value instanceof String ? (String) value : "");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String resolvePathToken(Context context, ClassLoader loader, String token) {
+        Method method = tokenPathMethod;
+        if (TextUtils.isEmpty(token) || method == null) return "";
+        try {
+            Object storage = imageStorage(method.getDeclaringClass());
+            if (storage == null) return "";
+            String best = "";
+            for (boolean original : new boolean[]{true, false}) {
+                Object value = method.invoke(storage, token, original);
+                String readable = materialize(context, method.getDeclaringClass().getClassLoader(),
+                        value instanceof String ? (String) value : "");
+                if (!TextUtils.isEmpty(readable)
+                        && (best.isEmpty()
+                        || new File(readable).length() > new File(best).length())) {
+                    best = readable;
+                }
+            }
+            return best;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void addToken(Set<String> tokens, String value) {
+        if (value == null) return;
+        String token = value.trim();
+        if (!token.isEmpty()) tokens.add(token);
+    }
+
+    private static java.util.List<Object> nativeMessageCandidates(Object source) {
+        java.util.ArrayList<Object> result = new java.util.ArrayList<>();
+        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        result.add(source);
+        visited.add(source);
+        long sourceId = messageId(source);
+        for (Class<?> current = source.getClass(); current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(source);
+                    if (value == null || !visited.add(value)) continue;
+                    if (!value.getClass().getName().startsWith("com.tencent.mm.storage.")
+                            && sourceId <= 0L) continue;
+                    if (sourceId > 0L && messageId(value) != sourceId) continue;
+                    result.add(value);
+                } catch (Throwable ignored) { }
+            }
+        }
+        return result;
+    }
+
+    private static long messageId(Object message) {
+        if (message == null) return 0L;
+        for (String name : new String[]{"getMsgId", "getMsgID", "getId"}) {
+            try {
+                Method method = message.getClass().getMethod(name);
+                Object value = method.invoke(message);
+                if (value instanceof Number && ((Number) value).longValue() > 0L)
+                    return ((Number) value).longValue();
+            } catch (Throwable ignored) { }
+        }
+        for (String name : new String[]{"field_msgId", "msgId", "msgID", "id"}) {
+            Object value = readField(message, name);
+            if (value instanceof Number && ((Number) value).longValue() > 0L)
+                return ((Number) value).longValue();
+        }
+        return 0L;
+    }
+
+    private static String readString(Object source, String getter, String field, String fallback) {
+        if (source == null) return "";
+        try {
+            Method method = source.getClass().getMethod(getter);
+            Object value = method.invoke(source);
+            if (value != null) return String.valueOf(value);
+        } catch (Throwable ignored) { }
+        Object value = readField(source, field);
+        if (value == null) value = readField(source, fallback);
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private static Object readField(Object source, String name) {
+        if (source == null || name == null) return null;
+        for (Class<?> current = source.getClass(); current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = current.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(source);
+            } catch (Throwable ignored) { }
+        }
+        return null;
+    }
+
+    private static String xmlValue(String xml, String tag, boolean attribute) {
+        if (TextUtils.isEmpty(xml)) return "";
+        try {
+            String escaped = java.util.regex.Pattern.quote(tag);
+            java.util.regex.Pattern pattern = attribute
+                    ? java.util.regex.Pattern.compile("(?i)" + escaped + "\\s*=\\s*[\\\"']([^\\\"']+)[\\\"']")
+                    : java.util.regex.Pattern.compile("(?is)<" + escaped + ">\\s*([^<]+)\\s*</" + escaped + ">");
+            java.util.regex.Matcher matcher = pattern.matcher(xml);
+            return matcher.find() ? matcher.group(1).trim() : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static synchronized void ensureMethods(Context context, ClassLoader loader) {
@@ -220,25 +362,6 @@ final class ChatImagePathResolver {
             return value != null && owner.isInstance(value) ? value : null;
         } catch (Throwable ignored) {
             return null;
-        }
-    }
-
-    private static String extractImagePathToken(Object message) {
-        try {
-            Method content = message.getClass().getMethod("j");
-            Object raw = content.invoke(message);
-            if (!(raw instanceof String)) return "";
-            String xml = (String) raw;
-            java.util.regex.Matcher attr = java.util.regex.Pattern
-                    .compile("(?i)imgpath\\s*=\\s*[\"']([^\"']+)[\"']")
-                    .matcher(xml);
-            if (attr.find()) return attr.group(1);
-            java.util.regex.Matcher tag = java.util.regex.Pattern
-                    .compile("(?is)<imgpath>\\s*([^<]+)\\s*</imgpath>")
-                    .matcher(xml);
-            return tag.find() ? tag.group(1).trim() : "";
-        } catch (Throwable ignored) {
-            return "";
         }
     }
 
