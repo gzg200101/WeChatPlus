@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Minimal Java adaptation of WCX's native Moments media resolver.
  * It deliberately handles only ordinary image albums and single videos.
  */
-final class SnsRepostMedia {
+public final class SnsRepostMedia {
     private static final String SNS_MODEL = "com.tencent.mm.plugin.sns.model.";
     private static final String VIDEO_LOGIC = "com.tencent.mm.plugin.sns.model.SnsVideoLogic";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
@@ -60,7 +60,7 @@ final class SnsRepostMedia {
     private final Method videoService;
     private final Method videoDownload;
 
-    SnsRepostMedia(Context context, ClassLoader loader, DexKitBridge bridge) {
+    public SnsRepostMedia(Context context, ClassLoader loader, DexKitBridge bridge) {
         this.context = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
         this.loader = loader;
@@ -111,12 +111,12 @@ final class SnsRepostMedia {
                         && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
     }
 
-    boolean isReady() {
+    public boolean isReady() {
         return snsRoot != null && mediaDirectory != null && bigImageName != null
                 && (videoPath != null || videoFullPath != null);
     }
 
-    void forward(Activity activity, Object timeline, String text, int type) {
+    public void forward(Activity activity, Object timeline, String text, int type) {
         if (activity == null || timeline == null) return;
         WORKER.execute(() -> {
             try {
