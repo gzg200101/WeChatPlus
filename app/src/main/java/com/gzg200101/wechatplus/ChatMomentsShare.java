@@ -58,6 +58,11 @@ public final class ChatMomentsShare {
         android.util.Log.i(TAG, message);
     }
 
+    /** Package-private safe diagnostics for the video path resolver. */
+    static void resolverDiagnostic(String message) {
+        diagnostic(message);
+    }
+
 
     /**
      * Read-only diagnostic for the video widget's ancestor views. Logs only
