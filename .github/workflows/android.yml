@@ -14,6 +14,7 @@ on:
       - "feature/moments-media-from-363"
       - "feature/wcx-chat-media-menu"
       - "fix/wcx-image-service-381"
+      - "feature/group-member-change-notice"
   workflow_dispatch:
 
 jobs:
