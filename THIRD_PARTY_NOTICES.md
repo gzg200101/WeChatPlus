@@ -25,3 +25,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## WCX Moments forwarding
+
+The Moments media-selection, native media-cache resolution, and context-menu locator changes in
+`SnsRepostMedia.java` and `WeChatAntiRecall.java` are adapted from WCX:
+
+- Project used for the port: https://github.com/newonethings/wcx-fixed
+- Original WCX project: https://github.com/Johnny520/wcx
+- License: GNU General Public License v3.0 (GPL-3.0-only)
+
+The WCX-derived portions are distributed under GPL-3.0. The full license text is included at
+`LICENSE` and `THIRD_PARTY_LICENSES/WCX-GPL-3.0.txt`.
