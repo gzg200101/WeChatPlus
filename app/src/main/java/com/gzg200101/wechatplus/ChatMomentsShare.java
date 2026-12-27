@@ -562,6 +562,10 @@ public final class ChatMomentsShare {
                 diagnostic("[native-menu] media anchor handled by WCX MenuItem binding; skip popup fallback");
                 return;
             }
+            if (isMediaAnchor(anchor)) {
+                diagnostic("[native-menu] media view detected; skip text popup fallback");
+                return;
+            }
             captureFromAnchor(anchor);
             if (root != null) prepareMenuRoot(root, popup, anchor, null);
         } catch (Throwable error) {
