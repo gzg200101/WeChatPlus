@@ -6,6 +6,7 @@ import com.gzg200101.wechatplus.ChatTimestamp;
 import com.gzg200101.wechatplus.MomentsTimestamp;
 import com.gzg200101.wechatplus.ShareUiProbe;
 import com.gzg200101.wechatplus.ChatMomentsShare;
+import com.gzg200101.wechatplus.SnsRepostMedia;
 import android.content.Context;
 import android.content.ContentValues;
 import android.content.ComponentName;
