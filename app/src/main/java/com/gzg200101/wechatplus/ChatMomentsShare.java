@@ -299,12 +299,15 @@ public final class ChatMomentsShare {
         try {
             Class<?> type = message.getClass();
             Object msgId = invokeNoArg(message, "getMsgId");
+            Object msgSvrId = invokeNoArg(message, "getMsgSvrId");
             Object msgType = invokeNoArg(message, "getType");
             Object talker = invokeNoArg(message, "P0");
             Object content = invokeNoArg(message, "j");
             String body = content instanceof String ? (String) content : null;
             diagnostic("[image-message-identity] msgIdPresent="
                     + (msgId instanceof Number && ((Number) msgId).longValue() > 0)
+                    + " msgSvrIdPresent=" + (msgSvrId instanceof Number
+                            && ((Number) msgSvrId).longValue() > 0)
                     + " msgType=" + (msgType instanceof Number
                             ? ((Number) msgType).intValue() : -1)
                     + " talkerPresent=" + (talker instanceof String
@@ -316,11 +319,17 @@ public final class ChatMomentsShare {
                             && body.toLowerCase(java.util.Locale.ROOT).contains("<img"))
                     + " xmlImgPathAttr=" + (body != null
                             && body.toLowerCase(java.util.Locale.ROOT).contains("imgpath")));
-            if (msgId instanceof Number && talker instanceof String
-                    && ((Number) msgId).longValue() > 0
+            if (msgSvrId instanceof Number && talker instanceof String
+                    && ((Number) msgSvrId).longValue() > 0
                     && !((String) talker).isEmpty()) {
                 probeImageMessageStore(type.getClassLoader(),
-                        (String) talker, ((Number) msgId).longValue());
+                        (String) talker, ((Number) msgSvrId).longValue());
+            } else {
+                diagnostic("[image-store-lookup] skipped serverIdPresent="
+                        + (msgSvrId instanceof Number
+                                && ((Number) msgSvrId).longValue() > 0)
+                        + " talkerPresent=" + (talker instanceof String
+                                && !((String) talker).isEmpty()));
             }
         } catch (Throwable error) {
             diagnostic("[image-message-identity] read failed="
@@ -361,6 +370,7 @@ public final class ChatMomentsShare {
                 return;
             }
             Object storedId = invokeNoArg(stored, "getMsgId");
+            Object storedSvrId = invokeNoArg(stored, "getMsgSvrId");
             Object storedType = invokeNoArg(stored, "getType");
             Object storedTalker = invokeNoArg(stored, "P0");
             Object storedContent = invokeNoArg(stored, "j");
@@ -369,7 +379,9 @@ public final class ChatMomentsShare {
             diagnostic("[image-store-lookup] found=true model="
                     + stored.getClass().getName()
                     + " idMatch=" + (storedId instanceof Number
-                            && ((Number) storedId).longValue() == msgId)
+                            && ((Number) storedId).longValue() > 0)
+                    + " serverIdMatch=" + (storedSvrId instanceof Number
+                            && ((Number) storedSvrId).longValue() == msgId)
                     + " type=" + (storedType instanceof Number
                             ? ((Number) storedType).intValue() : -1)
                     + " talkerMatch=" + (storedTalker instanceof String
