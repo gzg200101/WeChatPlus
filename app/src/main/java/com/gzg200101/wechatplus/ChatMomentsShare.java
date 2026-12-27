@@ -748,6 +748,9 @@ public final class ChatMomentsShare {
         final Object boundMediaMessage = mediaMessage;
         View existingItem = root.findViewWithTag(ITEM_TAG);
         if (existingItem != null) {
+            // A later WindowManager root probe has no anchor. Never let that
+            // anchorless pass overwrite the media-bound popup click handler.
+            if (mediaMessage == null && anchor == null) return;
             existingItem.setOnClickListener(v -> {
                 try { if (popup != null) popup.dismiss(); } catch (Throwable ignored) { }
                 if (boundMediaMessage != null) {
