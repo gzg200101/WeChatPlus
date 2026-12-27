@@ -947,14 +947,43 @@ public final class WeChatAntiRecall extends XposedModule {
                                                         if (getterDot >= 0 && lowerGetterText.length() - getterDot <= 6) {
                                                             getterExtension = lowerGetterText.substring(getterDot);
                                                         }
+                                                        int slashCount = 0;
+                                                        int backslashCount = 0;
+                                                        int whitespaceCount = 0;
+                                                        if (getterText != null) {
+                                                            for (int charIndex = 0; charIndex < getterText.length(); charIndex++) {
+                                                                char currentChar = getterText.charAt(charIndex);
+                                                                if (currentChar == '/') slashCount++;
+                                                                else if (currentChar == '\\\\') backslashCount++;
+                                                                if (Character.isWhitespace(currentChar)) whitespaceCount++;
+                                                            }
+                                                        }
+                                                        boolean imageExtensionHint = lowerGetterText.contains(".jpg")
+                                                                || lowerGetterText.contains(".jpeg")
+                                                                || lowerGetterText.contains(".png")
+                                                                || lowerGetterText.contains(".webp")
+                                                                || lowerGetterText.contains(".gif")
+                                                                || lowerGetterText.contains(".heic");
                                                         info("[ChatMomentsShare][image-model-string-getter] method="
                                                                 + getter.getName()
                                                                 + " null=" + (getterText == null)
                                                                 + " length=" + (getterText == null ? -1 : getterText.length())
                                                                 + " pathLike=" + (getterText != null
-                                                                        && (getterText.contains("/") || getterText.contains("\\\\")
+                                                                        && (slashCount > 0 || backslashCount > 0
                                                                                 || lowerGetterText.startsWith("file:")
                                                                                 || lowerGetterText.startsWith("https:")))
+                                                                + " slashCount=" + slashCount
+                                                                + " backslashCount=" + backslashCount
+                                                                + " whitespaceCount=" + whitespaceCount
+                                                                + " startsXml=" + (getterText != null && getterText.trim().startsWith("<"))
+                                                                + " startsJson=" + (getterText != null
+                                                                        && (getterText.trim().startsWith("{") || getterText.trim().startsWith("[")))
+                                                                + " uriScheme=" + (getterText != null
+                                                                        && (lowerGetterText.startsWith("file:")
+                                                                                || lowerGetterText.startsWith("content:")
+                                                                                || lowerGetterText.startsWith("https:")
+                                                                                || lowerGetterText.startsWith("http:")))
+                                                                + " imageExtensionHint=" + imageExtensionHint
                                                                 + " extension=" + getterExtension);
                                                     } catch (Throwable getterError) {
                                                         info("[ChatMomentsShare][image-model-string-getter] method="
