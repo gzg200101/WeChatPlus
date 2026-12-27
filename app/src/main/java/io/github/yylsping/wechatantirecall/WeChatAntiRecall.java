@@ -27,6 +27,8 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.util.Log;
 import android.view.View;
+import android.view.ContextMenu;
+import android.view.MenuItem;
 import android.widget.Toast;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
@@ -959,6 +961,210 @@ public final class WeChatAntiRecall extends XposedModule {
         return false;
     }
 
+
+    // WCX-style single-message media menu: bind the exact native f9 message
+    // from the message row's View.tag at menu creation, then consume that
+    // binding on the matching menu click. This is deliberately separate from
+    // the stable text-sharing popup path.
+    private static final int CHAT_MEDIA_FORWARD_MENU_ID = 0x57435049;
+    private final AtomicBoolean chatMediaMenuHooksInstalled = new AtomicBoolean(false);
+    private final Map<MenuItem, ChatMediaMenuBinding> chatMediaMenuBindings =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static final class ChatMediaMenuBinding {
+        final View anchor;
+        final Object message;
+        ChatMediaMenuBinding(View anchor, Object message) {
+            this.anchor = anchor;
+            this.message = message;
+        }
+    }
+
+    private void installChatMediaMenuHooks(ClassLoader loader) {
+        if (loader == null || !chatMediaMenuHooksInstalled.compareAndSet(false, true)) return;
+        org.luckypray.dexkit.DexKitBridge bridge = null;
+        int createCount = 0;
+        int clickCount = 0;
+        try {
+            System.loadLibrary("dexkit");
+            bridge = org.luckypray.dexkit.DexKitBridge.create(
+                    hostContext.getApplicationInfo().sourceDir);
+
+            org.luckypray.dexkit.query.FindMethod createQuery =
+                    new org.luckypray.dexkit.query.FindMethod();
+            org.luckypray.dexkit.query.matchers.MethodMatcher createMatcher =
+                    new org.luckypray.dexkit.query.matchers.MethodMatcher();
+            createMatcher.declaredClass("com.tencent.mm.ui.chatting.viewitems.",
+                    org.luckypray.dexkit.query.enums.StringMatchType.Contains, false);
+            createMatcher.returnType("void");
+            createMatcher.paramCount(3);
+            createMatcher.usingEqStrings("MicroMsg.ChattingItem", "msg is null!");
+            createQuery.matcher(createMatcher);
+
+            for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(createQuery)) {
+                Method method;
+                try { method = data.getMethodInstance(loader); }
+                catch (Throwable ignored) { continue; }
+                Class<?>[] p = method.getParameterTypes();
+                if (method.getReturnType() != void.class || p.length != 3
+                        || !ContextMenu.class.isAssignableFrom(p[0])
+                        || !View.class.isAssignableFrom(p[1])
+                        || !"android.view.ContextMenu$ContextMenuInfo".equals(p[2].getName())) continue;
+                method.setAccessible(true);
+                hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chat-media.native-menu-create")
+                        .intercept(chain -> {
+                            Object result = chain.proceed();
+                            try {
+                                Object rawMenu = chain.getArg(0);
+                                Object rawView = chain.getArg(1);
+                                if (!(rawMenu instanceof ContextMenu) || !(rawView instanceof View)) return result;
+                                View anchor = (View) rawView;
+                                Object message = resolveChatNativeMessage(anchor.getTag(), loader, 0,
+                                        new java.util.IdentityHashMap<>());
+                                int type = readChatNativeType(message);
+                                if (message == null || (type != 3 && type != 43 && type != 62)) return result;
+                                ContextMenu menu = (ContextMenu) rawMenu;
+                                MenuItem item = menu.findItem(CHAT_MEDIA_FORWARD_MENU_ID);
+                                if (item == null) {
+                                    item = menu.add(0, CHAT_MEDIA_FORWARD_MENU_ID, 0, "转发到朋友圈");
+                                }
+                                chatMediaMenuBindings.put(item, new ChatMediaMenuBinding(anchor, message));
+                                info("[ChatMomentsShare][WCX-menu] media item bound type=" + type
+                                        + " messageClass=" + message.getClass().getName());
+                            } catch (Throwable error) {
+                                info("[ChatMomentsShare][WCX-menu] create skipped: "
+                                        + error.getClass().getSimpleName());
+                            }
+                            return result;
+                        });
+                createCount++;
+            }
+
+            org.luckypray.dexkit.query.FindMethod clickQuery =
+                    new org.luckypray.dexkit.query.FindMethod();
+            org.luckypray.dexkit.query.matchers.MethodMatcher clickMatcher =
+                    new org.luckypray.dexkit.query.matchers.MethodMatcher();
+            clickMatcher.declaredClass("com.tencent.mm.ui.chatting.viewitems.",
+                    org.luckypray.dexkit.query.enums.StringMatchType.Contains, false);
+            clickMatcher.returnType("void");
+            clickMatcher.paramTypes("android.view.MenuItem", "int");
+            clickMatcher.usingEqStrings("MicroMsg.ChattingItem",
+                    "context item select failed, null dataTag");
+            clickQuery.matcher(clickMatcher);
+
+            for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(clickQuery)) {
+                Method method;
+                try { method = data.getMethodInstance(loader); }
+                catch (Throwable ignored) { continue; }
+                Class<?>[] p = method.getParameterTypes();
+                if (method.getReturnType() != void.class || p.length != 2
+                        || !MenuItem.class.isAssignableFrom(p[0]) || p[1] != int.class) continue;
+                method.setAccessible(true);
+                hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.chat-media.native-menu-click")
+                        .intercept(chain -> {
+                            Object first = chain.getArg(0);
+                            if (first instanceof MenuItem
+                                    && ((MenuItem) first).getItemId() == CHAT_MEDIA_FORWARD_MENU_ID) {
+                                ChatMediaMenuBinding binding = chatMediaMenuBindings.remove((MenuItem) first);
+                                if (binding == null) {
+                                    info("[ChatMomentsShare][WCX-menu] click has no message binding");
+                                    return null;
+                                }
+                                ChatMomentsShare.shareNativeMessage(binding.anchor, binding.message);
+                                return null;
+                            }
+                            return chain.proceed();
+                        });
+                clickCount++;
+            }
+            info("[ChatMomentsShare][WCX-menu] installed create=" + createCount
+                    + " click=" + clickCount);
+            if (createCount == 0 || clickCount == 0) chatMediaMenuHooksInstalled.set(false);
+        } catch (Throwable error) {
+            chatMediaMenuHooksInstalled.set(false);
+            info("[ChatMomentsShare][WCX-menu] install failed: "
+                    + error.getClass().getSimpleName());
+        } finally {
+            if (bridge != null) try { bridge.close(); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static Object resolveChatNativeMessage(Object source, ClassLoader loader, int depth,
+            java.util.IdentityHashMap<Object, Boolean> seen) {
+        if (source == null || depth > 3 || seen.put(source, Boolean.TRUE) != null) return null;
+        if (source instanceof View) {
+            return resolveChatNativeMessage(((View) source).getTag(), loader, depth + 1, seen);
+        }
+        String name = source.getClass().getName();
+        if (name.startsWith("com.tencent.mm.storage.") && readChatMessageId(source) > 0L) return source;
+        Class<?> current = source.getClass();
+        while (current != null && current != Object.class) {
+            for (Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(source);
+                    Object found = resolveChatNativeMessage(value, loader, depth + 1, seen);
+                    if (found != null) return found;
+                } catch (Throwable ignored) { }
+            }
+            for (Method method : current.getDeclaredMethods()) {
+                if (Modifier.isStatic(method.getModifiers()) || method.getParameterTypes().length != 0
+                        || !method.getReturnType().getName().startsWith("com.tencent.mm.storage.")) continue;
+                try {
+                    method.setAccessible(true);
+                    Object value = method.invoke(source);
+                    if (value != null && readChatMessageId(value) > 0L) return value;
+                } catch (Throwable ignored) { }
+            }
+            current = current.getSuperclass();
+        }
+        return null;
+    }
+
+    private static long readChatMessageId(Object message) {
+        if (message == null) return 0L;
+        for (String name : new String[]{"getMsgId", "getMsgID", "getId"}) {
+            try {
+                Method method = message.getClass().getMethod(name);
+                Object value = method.invoke(message);
+                if (value instanceof Number) return ((Number) value).longValue();
+            } catch (Throwable ignored) { }
+        }
+        for (String name : new String[]{"field_msgId", "msgId", "msgID"}) {
+            for (Class<?> c = message.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    Field field = c.getDeclaredField(name);
+                    field.setAccessible(true);
+                    Object value = field.get(message);
+                    if (value instanceof Number) return ((Number) value).longValue();
+                } catch (Throwable ignored) { }
+            }
+        }
+        return 0L;
+    }
+
+    private static int readChatNativeType(Object message) {
+        if (message == null) return -1;
+        try {
+            Object value = message.getClass().getMethod("getType").invoke(message);
+            if (value instanceof Number) return ((Number) value).intValue();
+        } catch (Throwable ignored) { }
+        for (String name : new String[]{"field_type", "type"}) {
+            for (Class<?> c = message.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                try {
+                    Field field = c.getDeclaredField(name);
+                    field.setAccessible(true);
+                    Object value = field.get(message);
+                    if (value instanceof Number) return ((Number) value).intValue();
+                } catch (Throwable ignored) { }
+            }
+        }
+        return -1;
+    }
+
     private void installChatMomentsShareHooks(long versionCode) {
         if (versionCode != 3202L && versionCode != 3204L) {
             info("[ChatMomentsShare] skipped: unsupported versionCode=" + versionCode);
@@ -966,6 +1172,7 @@ public final class WeChatAntiRecall extends XposedModule {
         }
         if (!chatMomentsShareHooksInstalled.compareAndSet(false, true)) return;
         installSnsRepostHooks(hostClassLoader);
+        installChatMediaMenuHooks(hostClassLoader);
         int longPressHooks = 0;
         int popupHooks = 0;
         try {
