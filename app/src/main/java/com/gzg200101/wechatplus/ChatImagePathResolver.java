@@ -271,29 +271,48 @@ final class ChatImagePathResolver {
         for (String name : new String[]{"com.tencent.mm.vfs.w6", "com.tencent.mm.vfs.p6"}) {
             try {
                 Class<?> type = Class.forName(name, false, loader);
+                // Match WCX's resolver order: invoke E(String), then F(String),
+                // and trust the runtime result instead of pre-filtering the
+                // obfuscated method by modifiers or declared return type.
                 for (String methodName : new String[]{"E", "F"}) {
-                    try {
-                        Method method = type.getDeclaredMethod(methodName, String.class);
-                        if (!Modifier.isStatic(method.getModifiers())
-                                || method.getReturnType() != InputStream.class) continue;
-                        method.setAccessible(true);
-                        Object value = method.invoke(null, path);
-                        if (value instanceof InputStream) return (InputStream) value;
-                    } catch (NoSuchMethodException ignored) { }
-                }
-                for (Method method : type.getDeclaredMethods()) {
-                    if (!Modifier.isStatic(method.getModifiers())
-                            || method.getReturnType() != InputStream.class) continue;
-                    Class<?>[] params = method.getParameterTypes();
-                    if (params.length != 1 || params[0] != String.class) continue;
+                    Method method = findVfsMethod(type, methodName);
+                    if (method == null) continue;
                     try {
                         method.setAccessible(true);
                         Object value = method.invoke(null, path);
                         if (value instanceof InputStream) return (InputStream) value;
                     } catch (Throwable ignored) { }
                 }
+                for (Class<?> current = type; current != null && current != Object.class;
+                        current = current.getSuperclass()) {
+                    for (Method method : current.getDeclaredMethods()) {
+                        if (!Modifier.isStatic(method.getModifiers())
+                                || method.getReturnType() != InputStream.class) continue;
+                        Class<?>[] params = method.getParameterTypes();
+                        if (params.length != 1 || params[0] != String.class) continue;
+                        try {
+                            method.setAccessible(true);
+                            Object value = method.invoke(null, path);
+                            if (value instanceof InputStream) return (InputStream) value;
+                        } catch (Throwable ignored) { }
+                    }
+                }
             } catch (Throwable ignored) { }
         }
         return null;
+    }
+
+    private static Method findVfsMethod(Class<?> type, String name) {
+        for (Class<?> current = type; current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredMethod(name, String.class);
+            } catch (NoSuchMethodException ignored) { }
+        }
+        try {
+            return type.getMethod(name, String.class);
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
     }
 }
