@@ -1033,8 +1033,25 @@ public final class WeChatAntiRecall extends XposedModule {
                                     item = menu.add(0, CHAT_MEDIA_FORWARD_MENU_ID, 0, "转发到朋友圈");
                                 }
                                 chatMediaMenuBindings.put(item, new ChatMediaMenuBinding(anchor, message));
+                                // Dispatch from the MenuItem itself. Do not rely solely on
+                                // the obfuscated ContextMenu selection callback: if DexKit
+                                // misses that callback, the visible item otherwise does nothing.
+                                item.setOnMenuItemClickListener(clicked -> {
+                                    ChatMediaMenuBinding binding =
+                                            chatMediaMenuBindings.remove(clicked);
+                                    if (binding == null) {
+                                        info("[ChatMomentsShare][WCX-menu] direct click has no message binding");
+                                        return true;
+                                    }
+                                    info("[ChatMomentsShare][WCX-menu] direct click dispatch type="
+                                            + readChatNativeType(binding.message));
+                                    ChatMomentsShare.shareNativeMessage(
+                                            binding.anchor, binding.message);
+                                    return true;
+                                });
                                 info("[ChatMomentsShare][WCX-menu] media item bound type=" + type
-                                        + " messageClass=" + message.getClass().getName());
+                                        + " messageClass=" + message.getClass().getName()
+                                        + " directClick=true");
                             } catch (Throwable error) {
                                 info("[ChatMomentsShare][WCX-menu] create skipped: "
                                         + error.getClass().getSimpleName());
