@@ -25,3 +25,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+This branch also contains an adapted image-path resolution implementation based on WCX:
+
+- WCX, https://github.com/newonethings/wcx-fixed
+- Relevant upstream components: `WeChatImageApi` and `WeChatInternalServices`
+- License: GNU General Public License v3.0 (GPL-3.0)
+- Adapted file: `app/src/main/java/com/gzg200101/wechatplus/ChatImagePathResolver.java`
+- The WeChatPlus adaptation adds a service-container fallback and WCX-compatible VFS stream lookup.
+- Full license text: `THIRD_PARTY_LICENSES/WCX-GPL-3.0.txt`
