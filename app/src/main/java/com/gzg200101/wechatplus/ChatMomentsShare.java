@@ -833,6 +833,54 @@ public final class ChatMomentsShare {
         }
     }
 
+    /** Resolve the selected chat video through WeChat's native path API, then open its native Moments video editor. */
+    private static void shareSelectedVideo(View root, Object nativeMessage) {
+        try {
+            ChatVideoPathResolver.ResolvedVideo video = ChatVideoPathResolver.resolve(
+                    root.getContext(), nativeMessage.getClass().getClassLoader(), nativeMessage);
+            if (video == null || video.path == null || video.path.isEmpty()) {
+                diagnostic("[video-share] native video resolver returned no readable file");
+                toast(root, "视频文件尚未准备好，请先播放完整视频再长按分享");
+                return;
+            }
+            java.io.File source = new java.io.File(video.path);
+            java.io.File thumb = new java.io.File(video.thumbPath);
+            if (!source.isFile() || source.length() <= 0L
+                    || !thumb.isFile() || thumb.length() <= 0L) {
+                diagnostic("[video-share] resolved video or thumbnail unavailable");
+                toast(root, "视频文件暂不可用，请先播放视频再试");
+                return;
+            }
+            Intent intent = new Intent();
+            intent.setClassName("com.tencent.mm",
+                    "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
+            // WCX's verified Moments video editor contract: type 14 + sight path + thumb path.
+            intent.putExtra("Ksnsupload_type", 14);
+            intent.putExtra("KSightPath", source.getAbsolutePath());
+            intent.putExtra("KSightThumbPath", thumb.getAbsolutePath());
+            intent.putExtra("Kdescription", "");
+            Context context = root.getContext();
+            Context launchContext = context;
+            while (launchContext instanceof ContextWrapper
+                    && !(launchContext instanceof Activity)) {
+                Context next = ((ContextWrapper) launchContext).getBaseContext();
+                if (next == launchContext) break;
+                launchContext = next;
+            }
+            if (launchContext instanceof Activity) {
+                ((Activity) launchContext).startActivity(intent);
+            } else {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+            diagnostic("[video-share] native Moments video editor launch requested bytes="
+                    + source.length());
+        } catch (Throwable error) {
+            diagnostic("[video-share] launch failed kind="
+                    + error.getClass().getSimpleName());
+            toast(root, "暂时无法打开微信朋友圈视频编辑页");
+        }
+    }
+
     /** Read the chosen bubble text only after the user taps our menu item. */
     private static void shareSelected(View root) {
         Object nativeMessage = selectedNativeMessage;
@@ -841,6 +889,11 @@ public final class ChatMomentsShare {
         if ("image".equals(selectedNativeKind) && nativeMessage != null
                 && mediaAgeMs >= 0L && mediaAgeMs <= 30000L) {
             shareSelectedImage(root, nativeMessage);
+            return;
+        }
+        if ("video".equals(selectedNativeKind) && nativeMessage != null
+                && mediaAgeMs >= 0L && mediaAgeMs <= 30000L) {
+            shareSelectedVideo(root, nativeMessage);
             return;
         }
         String text = selectedValue;
