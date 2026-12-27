@@ -10,6 +10,7 @@ on:
       - "feature/moments-timestamp-fix"
       - "fix/moments-share-capture-diagnostics"
       - "fix/r211-image-share-probe"
+      - "feature/r211-xmy-inspired-media-forwarding"
   workflow_dispatch:
 
 jobs:
