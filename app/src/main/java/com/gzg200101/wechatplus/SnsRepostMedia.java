@@ -16,7 +16,10 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher;
 import org.luckypray.dexkit.result.MethodData;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -25,6 +28,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -53,6 +57,7 @@ public final class SnsRepostMedia {
     private final Method bigImageName;
     private final Method videoPath;
     private final Method videoFullPath;
+    private final Method videoFinishedPath;
     private final Method videoThumbPath;
     private final Method imageManager;
     private final Method imageDownload;
@@ -72,7 +77,8 @@ public final class SnsRepostMedia {
                 new String[]{"getMediaFilePath", "com.tencent.mm.plugin.sns.model.SnsPathHelper"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 2
                         && m.getParameterTypes()[0] == String.class && m.getParameterTypes()[1] == String.class
-                        && m.getReturnType() == String.class);
+                        && m.getReturnType() == String.class
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         bigImageName = locate(bridge, new String[]{"getSnsBigName", "snsb_"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1
                         && m.getReturnType() == String.class && !m.getParameterTypes()[0].isPrimitive()
@@ -80,13 +86,26 @@ public final class SnsRepostMedia {
         videoPath = locate(bridge,
                 new String[]{"MicroMsg.SnsVideoLogic", "getSnsVideoPath", VIDEO_LOGIC},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1
-                        && m.getReturnType() == String.class && !m.getParameterTypes()[0].isPrimitive());
+                        && m.getReturnType() == String.class && !m.getParameterTypes()[0].isPrimitive()
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         videoFullPath = locate(bridge, new String[]{"getSnsVideoFullPath"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 2
-                        && m.getParameterTypes()[0] == String.class && m.getReturnType() == String.class);
+                        && m.getParameterTypes()[0] == String.class
+                        && !m.getParameterTypes()[1].isPrimitive()
+                        && m.getReturnType() == String.class
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
+        videoFinishedPath = locate(bridge,
+                new String[]{"isDownloadFinish", "it don't download video[%s] finish. file[%b], return null."},
+                m -> Modifier.isStatic(m.getModifiers()) && m.getReturnType() == String.class
+                        && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == String.class
+                        && !m.getParameterTypes()[1].isPrimitive()
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         videoThumbPath = locate(bridge, new String[]{"getSnsVideoThumbImagePath"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1
-                        && m.getReturnType() == String.class);
+                        && !m.getParameterTypes()[0].isPrimitive()
+                        && m.getReturnType() == String.class
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         imageManager = locate(bridge, new String[]{"getSnsDownManager", "com.tencent.mm.plugin.sns.model.SnsCore"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 0
                         && !m.getReturnType().isPrimitive() && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
@@ -182,18 +201,30 @@ public final class SnsRepostMedia {
         String dir = (String) mediaDirectory.invoke(null, root, id);
         String name = (String) bigImageName.invoke(null, media);
         if (dir == null || name == null) return null;
-        String path = dir + name;
-        String local = materialize(path, "sns_image_" + safe(id) + "_" + index + ".jpg");
+        String path = null;
+        try {
+            String root = snsRoot == null ? null : (String) snsRoot.invoke(null);
+            String dir = root == null || mediaDirectory == null ? null
+                    : (String) mediaDirectory.invoke(null, root, id);
+            String name = bigImageName == null ? null : (String) bigImageName.invoke(null, media);
+            if (dir != null && name != null) path = dir + name;
+        } catch (Throwable ignored) { }
+        String local = path == null ? null
+                : materialize(path, "sns_image_" + safe(id) + "_" + index + ".jpg");
         if (local != null && usableImage(local)) return local;
 
         triggerImageDownload(media);
         long until = SystemClock.elapsedRealtime() + 60000L;
         while (SystemClock.elapsedRealtime() < until) {
             SystemClock.sleep(500L);
-            local = materialize(path, "sns_image_" + safe(id) + "_" + index + ".jpg");
+            local = path == null ? null
+                    : materialize(path, "sns_image_" + safe(id) + "_" + index + ".jpg");
             if (local != null && usableImage(local)) return local;
         }
-        throw new IllegalStateException("图片下载超时：" + (index + 1));
+        local = downloadMedia(mediaUrls(media), "sns_image_" + safe(id) + "_" + index,
+                "jpg", 40L * 1024L * 1024L);
+        if (local != null && usableImage(local)) return local;
+        throw new IllegalStateException("朋友圈图片本地缓存及原图下载均失败：" + (index + 1));
     }
 
     private void triggerImageDownload(Object media) {
@@ -209,19 +240,28 @@ public final class SnsRepostMedia {
 
     private String resolveVideo(String snsId, String id, Object media) throws Exception {
         String tableId = snsId == null || snsId.isEmpty() ? id : snsId;
-        String path = invokeString(videoFullPath, null, tableId, media);
-        if (!exists(path)) path = invokeString(videoPath, null, media);
+        String path = invokeString(videoFinishedPath, null, tableId, media);
+        if (!exists(path)) path = invokeString(videoFullPath, null, tableId, media);
+        if (!exists(path) && videoFinishedPath == null && videoFullPath == null) {
+            path = invokeString(videoPath, null, media);
+        }
         if (!exists(path)) {
             triggerVideoDownload(tableId, id, media);
             long until = SystemClock.elapsedRealtime() + 90000L;
             while (SystemClock.elapsedRealtime() < until) {
                 SystemClock.sleep(500L);
-                path = invokeString(videoFullPath, null, tableId, media);
-                if (!exists(path)) path = invokeString(videoPath, null, media);
+                path = invokeString(videoFinishedPath, null, tableId, media);
+                if (!exists(path)) path = invokeString(videoFullPath, null, tableId, media);
+                if (!exists(path) && videoFinishedPath == null && videoFullPath == null) {
+                    path = invokeString(videoPath, null, media);
+                }
                 if (exists(path)) break;
             }
         }
-        return exists(path) ? path : null;
+        if (exists(path)) return path;
+        String downloaded = downloadMedia(mediaUrls(media), "sns_video_" + safe(id),
+                "mp4", 512L * 1024L * 1024L);
+        return downloaded != null && usableVideo(downloaded) ? downloaded : null;
     }
 
     private void triggerVideoDownload(String snsId, String id, Object media) {
@@ -279,18 +319,22 @@ public final class SnsRepostMedia {
     private String materialize(String source, String filename) {
         if (source == null || source.isEmpty()) return null;
         File direct = new File(source);
+        if (direct.isFile() && direct.length() > 0) return direct.getAbsolutePath();
         File targetDir = new File(context.getCacheDir(), "wechatplus_sns_repost");
         if (!targetDir.exists() && !targetDir.mkdirs()) return null;
         File target = new File(targetDir, filename);
         try {
-            if (direct.isFile() && direct.length() > 0) {
-                Files.copy(direct.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                return target.length() > 0 ? target.getAbsolutePath() : null;
-            }
             InputStream in = openVfs(source);
             if (in == null) return null;
-            try (InputStream input = in) {
-                Files.copy(input, target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream input = in; FileOutputStream output = new FileOutputStream(target, false)) {
+                byte[] buffer = new byte[8192];
+                long total = 0L;
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > 512L * 1024L * 1024L) throw new IllegalStateException("媒体文件过大");
+                    output.write(buffer, 0, count);
+                }
             }
             return target.isFile() && target.length() > 0 ? target.getAbsolutePath() : null;
         } catch (Throwable error) {
@@ -324,6 +368,105 @@ public final class SnsRepostMedia {
         if (in == null) return false;
         try { return in.read() >= 0; } catch (Throwable ignored) { return false; }
         finally { try { in.close(); } catch (Throwable ignored) { } }
+    }
+
+    // WCX SnsForwardContentResolver: extract the original media URL from the
+    // protobuf media item. WeChat's VFS cache may not contain the original file
+    // yet; the native downloader is attempted first, then the same CDN URL fallback.
+    private List<String> mediaUrls(Object media) {
+        LinkedHashSet<String> urls = new LinkedHashSet<>();
+        String version58Thumb = httpField(media, "q");
+        String standardThumb = httpField(media, "o");
+        String original = version58Thumb.length() > 0
+                ? httpField(media, "n")
+                : (standardThumb.length() > 0 ? httpField(media, "i")
+                        : firstNonEmpty(httpField(media, "i"), httpField(media, "n")));
+        if (isHttpUrl(original)) urls.add(original);
+        for (Class<?> c = media.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()
+                        || field.getType() != String.class) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(media);
+                    if (value instanceof String) {
+                        String decoded = decodeUrl((String) value);
+                        if (isHttpUrl(decoded)) urls.add(decoded);
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }
+        return new ArrayList<>(urls);
+    }
+
+    private String httpField(Object source, String name) {
+        String value = decodeUrl(stringField(source, name));
+        return isHttpUrl(value) ? value : "";
+    }
+
+    private String firstNonEmpty(String first, String second) {
+        return first == null || first.isEmpty() ? second : first;
+    }
+
+    private String decodeUrl(String value) {
+        if (value == null) return "";
+        return value.trim().replace("&amp;", "&").replace("&#38;", "&");
+    }
+
+    private boolean isHttpUrl(String value) {
+        return value != null && (value.startsWith("https://") || value.startsWith("http://"));
+    }
+
+    private String downloadMedia(List<String> urls, String cacheKey, String extension, long maxBytes) {
+        File dir = new File(context.getCacheDir(), "wechatplus_sns_repost");
+        if (!dir.isDirectory() && !dir.mkdirs()) return null;
+        String key = safe(cacheKey);
+        File target = new File(dir, "remote_" + key + "." + extension);
+        if (target.isFile() && target.length() > 0 && target.length() <= maxBytes) return target.getAbsolutePath();
+        for (String url : urls) {
+            if (!isHttpUrl(url)) continue;
+            HttpURLConnection connection = null;
+            File part = new File(dir, key + ".part");
+            try {
+                connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(30000);
+                connection.setReadTimeout(120000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "MicroMessenger Client");
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) continue;
+                long declared = connection.getContentLengthLong();
+                if (declared > maxBytes) continue;
+                try (InputStream input = connection.getInputStream();
+                     FileOutputStream output = new FileOutputStream(part, false)) {
+                    byte[] buffer = new byte[32768];
+                    long total = 0L;
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        total += count;
+                        if (total > maxBytes) throw new IllegalStateException("媒体文件过大");
+                        output.write(buffer, 0, count);
+                    }
+                }
+                if (!part.isFile() || part.length() <= 0) continue;
+                if (target.exists()) target.delete();
+                if (!part.renameTo(target)) {
+                    try (InputStream input = new java.io.FileInputStream(part);
+                         FileOutputStream output = new FileOutputStream(target, false)) {
+                        byte[] buffer = new byte[32768];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    }
+                    part.delete();
+                }
+                if (target.isFile() && target.length() > 0) return target.getAbsolutePath();
+            } catch (Throwable ignored) {
+                part.delete();
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        return null;
     }
 
     private boolean usableImage(String path) {
