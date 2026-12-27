@@ -12,6 +12,7 @@ on:
       - "fix/r211-image-share-probe"
       - "feature/r211-xmy-inspired-media-forwarding"
       - "feature/moments-media-from-363"
+      - "feature/wcx-chat-media-menu"
   workflow_dispatch:
 
 jobs:
