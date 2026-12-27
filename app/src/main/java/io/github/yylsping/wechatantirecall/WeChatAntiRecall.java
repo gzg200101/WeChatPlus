@@ -831,6 +831,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                 final boolean mediaPost = hasSnsMedia(content);
                                 if (mediaPost ? (snsType != 1 && snsType != 15)
                                         : text.trim().isEmpty()) return result;
+                                final Object repostTimeline = timeline;
                                 android.view.MenuItem item =
                                         ((android.view.ContextMenu) rawMenu).add(
                                                 0, 0x57504331, 900, "转发到朋友圈");
@@ -857,7 +858,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                                     Toast.LENGTH_SHORT).show();
                                             return true;
                                         }
-                                        mediaResolver.forward(activity, timeline, text, snsType);
+                                        mediaResolver.forward(activity, repostTimeline, text, snsType);
                                     } catch (Throwable error) {
                                         info("[SnsRepost] open editor failed: "
                                                 + error.getClass().getSimpleName());
