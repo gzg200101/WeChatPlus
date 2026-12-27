@@ -794,6 +794,39 @@ public final class ChatMomentsShare {
         return null;
     }
 
+
+    /** Direct WCX-style dispatch from the exact native message bound to its menu item. */
+    public static void shareNativeMessage(View root, Object nativeMessage) {
+        if (root == null || nativeMessage == null) return;
+        int type = -1;
+        try {
+            Method getter = nativeMessage.getClass().getMethod("getType");
+            Object value = getter.invoke(nativeMessage);
+            if (value instanceof Number) type = ((Number) value).intValue();
+        } catch (Throwable ignored) { }
+        if (type < 0) {
+            for (String name : new String[]{"field_type", "type"}) {
+                for (Class<?> c = nativeMessage.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    try {
+                        Field field = c.getDeclaredField(name);
+                        field.setAccessible(true);
+                        Object value = field.get(nativeMessage);
+                        if (value instanceof Number) { type = ((Number) value).intValue(); break; }
+                    } catch (Throwable ignored) { }
+                }
+                if (type >= 0) break;
+            }
+        }
+        if (type == 3) {
+            shareSelectedImage(root, nativeMessage);
+        } else if (type == 43 || type == 62) {
+            shareSelectedVideo(root, nativeMessage);
+        } else {
+            diagnostic("[native-menu] unsupported message type=" + type);
+            toast(root, "暂不支持此类消息转发到朋友圈");
+        }
+    }
+
     /** Resolve the pressed native image model using the same DexKit/VFS route as wcx. */
     private static void shareSelectedImage(View root, Object nativeMessage) {
         try {
