@@ -28,6 +28,7 @@ import android.text.Spanned;
 import android.util.Log;
 import android.view.View;
 import android.view.ContextMenu;
+import android.view.Menu;
 import android.view.MenuItem;
 import android.widget.Toast;
 import android.view.MotionEvent;
@@ -1006,8 +1007,10 @@ public final class WeChatAntiRecall extends XposedModule {
                 try { method = data.getMethodInstance(loader); }
                 catch (Throwable ignored) { continue; }
                 Class<?>[] p = method.getParameterTypes();
+                // Match WCX SingleMessageMenuLocator: WeChat versions may declare
+                // android.view.Menu rather than ContextMenu as the first parameter.
                 if (method.getReturnType() != void.class || p.length != 3
-                        || !ContextMenu.class.isAssignableFrom(p[0])
+                        || MenuItem.class.isAssignableFrom(p[0])
                         || !View.class.isAssignableFrom(p[1])
                         || !"android.view.ContextMenu$ContextMenuInfo".equals(p[2].getName())) continue;
                 method.setAccessible(true);
@@ -1018,13 +1021,13 @@ public final class WeChatAntiRecall extends XposedModule {
                             try {
                                 Object rawMenu = chain.getArg(0);
                                 Object rawView = chain.getArg(1);
-                                if (!(rawMenu instanceof ContextMenu) || !(rawView instanceof View)) return result;
+                                if (!(rawMenu instanceof Menu) || !(rawView instanceof View)) return result;
                                 View anchor = (View) rawView;
                                 Object message = resolveChatNativeMessage(anchor.getTag(), loader, 0,
                                         new java.util.IdentityHashMap<>());
                                 int type = readChatNativeType(message);
                                 if (message == null || (type != 3 && type != 43 && type != 62)) return result;
-                                ContextMenu menu = (ContextMenu) rawMenu;
+                                Menu menu = (Menu) rawMenu;
                                 MenuItem item = menu.findItem(CHAT_MEDIA_FORWARD_MENU_ID);
                                 if (item == null) {
                                     item = menu.add(0, CHAT_MEDIA_FORWARD_MENU_ID, 0, "转发到朋友圈");
