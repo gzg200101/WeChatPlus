@@ -749,12 +749,7 @@ public final class WeChatAntiRecall extends XposedModule {
      * until the WCX media resolver is ported as a separate step.
      */
     private final AtomicBoolean snsRepostHooksInstalled = new AtomicBoolean(false);
-    private final ScheduledThreadPoolExecutor snsMediaExecutor =
-            new ScheduledThreadPoolExecutor(1, runnable -> {
-                Thread thread = new Thread(runnable, "WeChatPlus-SnsMedia");
-                thread.setDaemon(true);
-                return thread;
-            });
+    private volatile SnsRepostMedia snsRepostMedia;
 
     private void installSnsRepostHooks(ClassLoader loader) {
         if (loader == null || !snsRepostHooksInstalled.compareAndSet(false, true)) return;
@@ -764,6 +759,9 @@ public final class WeChatAntiRecall extends XposedModule {
             System.loadLibrary("dexkit");
             bridge = org.luckypray.dexkit.DexKitBridge.create(
                     hostContext.getApplicationInfo().sourceDir);
+            snsRepostMedia = new SnsRepostMedia(hostContext, loader, bridge);
+            info("[SnsRepost] WCX media resolver initialized="
+                    + snsRepostMedia.isReady());
             org.luckypray.dexkit.query.FindMethod query =
                     new org.luckypray.dexkit.query.FindMethod();
             org.luckypray.dexkit.query.matchers.MethodMatcher matcher =
@@ -828,41 +826,13 @@ public final class WeChatAntiRecall extends XposedModule {
                                             return true;
                                         }
 
-                                        final Activity targetActivity = activity;
-                                        final Object targetTimeline = timeline;
-                                        Toast.makeText(targetActivity,
-                                                "正在准备朋友圈媒体…", Toast.LENGTH_SHORT).show();
-                                        snsMediaExecutor.execute(() -> {
-                                            try {
-                                                Intent mediaIntent = SnsMomentsMediaResolver.prepareIntent(
-                                                        hostContext, loader, targetTimeline);
-                                                targetActivity.runOnUiThread(() -> {
-                                                    if (targetActivity.isFinishing()
-                                                            || (Build.VERSION.SDK_INT >= 17
-                                                            && targetActivity.isDestroyed())) return;
-                                                    try {
-                                                        targetActivity.startActivity(mediaIntent);
-                                                        info("[SnsRepost] media editor opened; type=" + snsType);
-                                                    } catch (Throwable startError) {
-                                                        info("[SnsRepost] media editor failed: "
-                                                                + startError.getClass().getSimpleName());
-                                                        Toast.makeText(targetActivity,
-                                                                "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
-                                                    }
-                                                });
-                                            } catch (Throwable mediaError) {
-                                                info("[SnsRepost] media prepare failed: "
-                                                        + mediaError.getClass().getSimpleName()
-                                                        + ":" + String.valueOf(mediaError.getMessage()));
-                                                targetActivity.runOnUiThread(() -> {
-                                                    if (!targetActivity.isFinishing()) {
-                                                        Toast.makeText(targetActivity,
-                                                                "朋友圈媒体准备失败：" + String.valueOf(mediaError.getMessage()),
-                                                                Toast.LENGTH_LONG).show();
-                                                    }
-                                                });
-                                            }
-                                        });
+                                        SnsRepostMedia mediaResolver = snsRepostMedia;
+                                        if (mediaResolver == null) {
+                                            Toast.makeText(activity, "朋友圈媒体解析器未初始化",
+                                                    Toast.LENGTH_SHORT).show();
+                                            return true;
+                                        }
+                                        mediaResolver.forward(activity, timeline, text, snsType);
                                     } catch (Throwable error) {
                                         info("[SnsRepost] open editor failed: "
                                                 + error.getClass().getSimpleName());
