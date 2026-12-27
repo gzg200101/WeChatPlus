@@ -749,6 +749,7 @@ public final class WeChatAntiRecall extends XposedModule {
      * until the WCX media resolver is ported as a separate step.
      */
     private final AtomicBoolean snsRepostHooksInstalled = new AtomicBoolean(false);
+    private volatile SnsRepostMedia snsRepostMedia;
 
     private void installSnsRepostHooks(ClassLoader loader) {
         if (loader == null || !snsRepostHooksInstalled.compareAndSet(false, true)) return;
@@ -758,6 +759,9 @@ public final class WeChatAntiRecall extends XposedModule {
             System.loadLibrary("dexkit");
             bridge = org.luckypray.dexkit.DexKitBridge.create(
                     hostContext.getApplicationInfo().sourceDir);
+            snsRepostMedia = new SnsRepostMedia(hostContext, loader, bridge);
+            info("[SnsRepost] WCX media resolver ready=" +
+                    (snsRepostMedia != null && snsRepostMedia.isReady()));
             org.luckypray.dexkit.query.FindMethod query =
                     new org.luckypray.dexkit.query.FindMethod();
             org.luckypray.dexkit.query.matchers.MethodMatcher matcher =
@@ -797,9 +801,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                 final String text = readSnsText(timeline);
                                 final Object content = readNamedField(timeline, "ContentObj");
                                 final int snsType = readNumericField(content, "e");
-                                // Avoid offering a misleading action for image/video posts
-                                // until their original local media is resolved.
-                                if (text.trim().isEmpty() || hasSnsMedia(content)) return result;
+                                boolean textPost = snsType == 2;
+                                boolean imagePost = snsType == 1 || snsType == 54;
+                                boolean videoPost = snsType == 15 || snsType == 5;
+                                if (!textPost && !imagePost && !videoPost) return result;
+                                if (textPost && text.trim().isEmpty()) return result;
+                                if ((imagePost || videoPost) && !hasSnsMedia(content)) return result;
                                 android.view.MenuItem item =
                                         ((android.view.ContextMenu) rawMenu).add(
                                                 0, 0x57504331, 900, "转发到朋友圈");
@@ -810,12 +817,22 @@ public final class WeChatAntiRecall extends XposedModule {
                                                 || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
                                             return true;
                                         }
-                                        Intent intent = new Intent();
-                                        intent.setClassName(TARGET_PACKAGE,
-                                                "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
-                                        intent.putExtra("Ksnsupload_type", 9);
-                                        intent.putExtra("Kdescription", text);
-                                        activity.startActivity(intent);
+                                        if (imagePost || videoPost) {
+                                            SnsRepostMedia mediaForwarder = snsRepostMedia;
+                                            if (mediaForwarder == null) {
+                                                Toast.makeText(activity, "朋友圈媒体转发组件未初始化",
+                                                        Toast.LENGTH_SHORT).show();
+                                            } else {
+                                                mediaForwarder.forward(activity, timeline, text, snsType);
+                                            }
+                                        } else {
+                                            Intent intent = new Intent();
+                                            intent.setClassName(TARGET_PACKAGE,
+                                                    "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
+                                            intent.putExtra("Ksnsupload_type", 9);
+                                            intent.putExtra("Kdescription", text);
+                                            activity.startActivity(intent);
+                                        }
                                     } catch (Throwable error) {
                                         info("[SnsRepost] open editor failed: "
                                                 + error.getClass().getSimpleName());
@@ -824,7 +841,7 @@ public final class WeChatAntiRecall extends XposedModule {
                                     }
                                     return true;
                                 });
-                                info("[SnsRepost] text post menu added; type=" + snsType);
+                                info("[SnsRepost] repost menu added; type=" + snsType);
                             } catch (Throwable error) {
                                 info("[SnsRepost] menu injection skipped: "
                                         + error.getClass().getSimpleName());
