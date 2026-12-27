@@ -1,4 +1,5 @@
 name: Android Build
+# CI trigger enabled for the isolated chat-menu fix branch
 
 on:
   push:
