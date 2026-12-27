@@ -751,6 +751,25 @@ public final class WeChatAntiRecall extends XposedModule {
      */
     private final AtomicBoolean snsRepostHooksInstalled = new AtomicBoolean(false);
     private volatile SnsRepostMedia snsRepostMedia;
+    private static final int SNS_REPOST_MENU_ID = 0x57435049;
+    private final Map<android.view.MenuItem, SnsRepostMenuBinding> snsRepostMenuBindings =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static final class SnsRepostMenuBinding {
+        final View anchor;
+        final Object timeline;
+        final String text;
+        final boolean mediaPost;
+        final int snsType;
+        SnsRepostMenuBinding(View anchor, Object timeline, String text,
+                boolean mediaPost, int snsType) {
+            this.anchor = anchor;
+            this.timeline = timeline;
+            this.text = text;
+            this.mediaPost = mediaPost;
+            this.snsType = snsType;
+        }
+    }
 
     private void installSnsRepostHooks(ClassLoader loader) {
         if (loader == null || !snsRepostHooksInstalled.compareAndSet(false, true)) return;
@@ -808,48 +827,17 @@ public final class WeChatAntiRecall extends XposedModule {
                                         && (snsType == 1 || snsType == 54
                                                 || snsType == 15 || snsType == 5);
                                 if (!mediaPost && text.trim().isEmpty()) return result;
-                                // Match the #381 native menu button: stable ID, de-duplicate,
-                                // and insert at the default menu order. Keep the Moments-specific
-                                // timeline click handler below; chat-message bindings do not apply.
+                                // Use the exact #381 menu-item creation and native-dispatch pattern.
+                                // The binding remains Moments-specific: it carries TimeLineObject,
+                                // never the chat f9 message used by #381's chat feature.
                                 android.view.ContextMenu menu =
                                         (android.view.ContextMenu) rawMenu;
-                                android.view.MenuItem item =
-                                        menu.findItem(0x57435049);
+                                android.view.MenuItem item = menu.findItem(SNS_REPOST_MENU_ID);
                                 if (item == null) {
-                                    item = menu.add(0, 0x57435049, 0, "转发到朋友圈");
+                                    item = menu.add(0, SNS_REPOST_MENU_ID, 0, "转发到朋友圈");
                                 }
-                                item.setOnMenuItemClickListener(clicked -> {
-                                    try {
-                                        Activity activity = findActivity(anchor.getContext());
-                                        if (activity == null || activity.isFinishing()
-                                                || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
-                                            return true;
-                                        }
-                                        if (!mediaPost) {
-                                            Intent intent = new Intent();
-                                            intent.setClassName(TARGET_PACKAGE,
-                                                    "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
-                                            intent.putExtra("Ksnsupload_type", 9);
-                                            intent.putExtra("Kdescription", text);
-                                            activity.startActivity(intent);
-                                            return true;
-                                        }
-
-                                        SnsRepostMedia mediaResolver = snsRepostMedia;
-                                        if (mediaResolver == null) {
-                                            Toast.makeText(activity, "朋友圈媒体解析器未初始化",
-                                                    Toast.LENGTH_SHORT).show();
-                                            return true;
-                                        }
-                                        mediaResolver.forward(activity, timeline, text, snsType);
-                                    } catch (Throwable error) {
-                                        info("[SnsRepost] open editor failed: "
-                                                + error.getClass().getSimpleName());
-                                        Toast.makeText(anchor.getContext(),
-                                                "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
-                                    }
-                                    return true;
-                                });
+                                snsRepostMenuBindings.put(item, new SnsRepostMenuBinding(
+                                        anchor, timeline, text, mediaPost, snsType));
                                 info("[SnsRepost] post menu added; type=" + snsType
                                         + " media=" + mediaPost);
                             } catch (Throwable error) {
@@ -860,7 +848,77 @@ public final class WeChatAntiRecall extends XposedModule {
                         });
                 installed++;
             }
-            info("[SnsRepost] WCX menu-create hooks installed=" + installed);
+            int clickHooks = 0;
+            org.luckypray.dexkit.query.FindMethod clickQuery =
+                    new org.luckypray.dexkit.query.FindMethod();
+            org.luckypray.dexkit.query.matchers.MethodMatcher clickMatcher =
+                    new org.luckypray.dexkit.query.matchers.MethodMatcher();
+            clickMatcher.declaredClass("com.tencent.mm.plugin.sns.ui.",
+                    org.luckypray.dexkit.query.enums.StringMatchType.Contains, false);
+            clickMatcher.returnType("void");
+            clickMatcher.paramTypes("android.view.MenuItem", "int");
+            clickQuery.matcher(clickMatcher);
+            for (org.luckypray.dexkit.result.MethodData data : bridge.findMethod(clickQuery)) {
+                Method method;
+                try { method = data.getMethodInstance(loader); }
+                catch (Throwable ignored) { continue; }
+                Class<?>[] p = method.getParameterTypes();
+                if (!"onMMMenuItemSelected".equals(method.getName())
+                        || method.getReturnType() != void.class || p.length != 2
+                        || !android.view.MenuItem.class.isAssignableFrom(p[0])
+                        || p[1] != int.class) continue;
+                method.setAccessible(true);
+                hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .setId("wechatplus.sns-repost.native-menu-click")
+                        .intercept(chain -> {
+                            Object first = chain.getArg(0);
+                            if (first instanceof android.view.MenuItem
+                                    && ((android.view.MenuItem) first).getItemId()
+                                            == SNS_REPOST_MENU_ID) {
+                                SnsRepostMenuBinding binding =
+                                        snsRepostMenuBindings.remove((android.view.MenuItem) first);
+                                if (binding == null) {
+                                    info("[SnsRepost] native menu click has no timeline binding");
+                                    return null;
+                                }
+                                try {
+                                    Activity activity = findActivity(binding.anchor.getContext());
+                                    if (activity == null || activity.isFinishing()
+                                            || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+                                        return null;
+                                    }
+                                    if (!binding.mediaPost) {
+                                        Intent intent = new Intent();
+                                        intent.setClassName(TARGET_PACKAGE,
+                                                "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
+                                        intent.putExtra("Ksnsupload_type", 9);
+                                        intent.putExtra("Kdescription", binding.text);
+                                        activity.startActivity(intent);
+                                        return null;
+                                    }
+                                    SnsRepostMedia mediaResolver = snsRepostMedia;
+                                    if (mediaResolver == null) {
+                                        Toast.makeText(activity, "朋友圈媒体解析器未初始化",
+                                                Toast.LENGTH_SHORT).show();
+                                        return null;
+                                    }
+                                    mediaResolver.forward(activity, binding.timeline,
+                                            binding.text, binding.snsType);
+                                } catch (Throwable error) {
+                                    info("[SnsRepost] native menu dispatch failed: "
+                                            + error.getClass().getSimpleName());
+                                    Toast.makeText(binding.anchor.getContext(),
+                                            "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
+                                }
+                                return null;
+                            }
+                            return chain.proceed();
+                        });
+                clickHooks++;
+            }
+            info("[SnsRepost] #381-style native menu installed create="
+                    + installed + " click=" + clickHooks);
         } catch (Throwable error) {
             info("[SnsRepost] hook install failed: " + error.getClass().getSimpleName());
             snsRepostHooksInstalled.set(false);
