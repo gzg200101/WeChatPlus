@@ -197,7 +197,8 @@ public final class ChatMomentsShare {
                 }
                 if (fields.length > fc) out.append(",...");
                 out.append(";methods=");
-                java.lang.reflect.Method[] methods = type.getDeclaredMethods();                int mc = Math.min(methods.length, 20);
+                java.lang.reflect.Method[] methods = type.getDeclaredMethods();
+                int mc = Math.min(methods.length, 20);
                 for (int i = 0; i < mc; i++) {
                     if (i > 0) out.append(",");
                     java.lang.reflect.Method method = methods[i];
@@ -346,8 +347,8 @@ public final class ChatMomentsShare {
     }
 
     /**
-     * Reads the server message ID from the verified inherited field in f9's superclass.
-     * The numeric value is used only for the native message-store lookup and is never logged.
+     * Reads the verified inherited server-message-ID field from the native message.
+     * The value is used only for the native message-store lookup and is never logged.
      */
     private static Object readLongFieldInHierarchy(Object target, String fieldName) {
         if (target == null || fieldName == null) return null;
@@ -422,7 +423,8 @@ public final class ChatMomentsShare {
      * Read-only 8.0.80 (3204) lookup using the same verified storage mapping
      * used by the anti-recall compatibility layer:
      * c61.h9.b().v() -> com.tencent.mm.storage.g9.k4(talker, msgId).
-     * Only result metadata is logged; message text and media paths are never emitted.     */
+     * Only result metadata is logged; message text and media paths are never emitted.
+     */
     private static void probeImageMessageStore(
             ClassLoader loader, String talker, long msgId) {
         try {
@@ -621,7 +623,8 @@ public final class ChatMomentsShare {
     /** Describes view ancestry and screen bounds without reading message content. */
     private static String describeViewPath(View view, int maxLevels) {
         StringBuilder out = new StringBuilder();
-        View current = view;        for (int level = 0; current != null && level < maxLevels; level++) {
+        View current = view;
+        for (int level = 0; current != null && level < maxLevels; level++) {
             if (level > 0) out.append(">");
             int[] location = new int[2];
             current.getLocationOnScreen(location);
@@ -820,6 +823,7 @@ public final class ChatMomentsShare {
                     + error.getClass().getSimpleName());
         }
     }
+
     private static void prepareMenuRoot(View root, PopupWindow popup) {
         if (root.findViewWithTag(ITEM_TAG) != null) {
             android.util.Log.d(TAG, "share item already present root=" + root.getClass().getName());
@@ -1019,7 +1023,8 @@ public final class ChatMomentsShare {
                 launchContext = next;
             }
             if (launchContext instanceof Activity) {
-                ((Activity) launchContext).startActivity(intent);            } else {
+                ((Activity) launchContext).startActivity(intent);
+            } else {
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
             android.util.Log.i(TAG, "native Moments composer launch requested textLength="
@@ -1219,3 +1224,65 @@ public final class ChatMomentsShare {
             ViewParent parent = current.getParent();
             current = parent instanceof View ? (View) parent : null;
         }
+        return null;
+    }
+
+    private static ImageView findIcon(View view, int[] visited) {
+        if (view == null || visited[0]++ >= 60) return null;
+        if (view instanceof ImageView && ((ImageView) view).getDrawable() != null) {
+            return (ImageView) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ImageView found = findIcon(group.getChildAt(i), visited);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static void copyPadding(View from, View to) {
+        to.setPadding(from.getPaddingLeft(), from.getPaddingTop(),
+                from.getPaddingRight(), from.getPaddingBottom());
+    }
+
+    private static int dp(View view, float value) {
+        return (int) (view.getResources().getDisplayMetrics().density * value + 0.5f);
+    }
+
+    private static void toast(View root, String message) {
+        try { Toast.makeText(root.getContext(), message, Toast.LENGTH_SHORT).show(); }
+        catch (Throwable ignored) { }
+    }
+
+    /** Keeps the inserted item the same measured width as the native template. */
+    private static final class MatchedWidthItem extends LinearLayout {
+        private final View template;
+        private final LinearLayout row;
+        MatchedWidthItem(View template, LinearLayout row) {
+            super(template.getContext());
+            this.template = template;
+            this.row = row;
+        }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            ViewGroup.LayoutParams own = getLayoutParams();
+            if (row.getOrientation() == LinearLayout.HORIZONTAL
+                    && template.getParent() == row
+                    && own instanceof LinearLayout.LayoutParams
+                    && own.width == ViewGroup.LayoutParams.WRAP_CONTENT
+                    && ((LinearLayout.LayoutParams) own).weight == 0f
+                    && View.MeasureSpec.getMode(widthSpec) != View.MeasureSpec.EXACTLY) {
+                int width = template.getMeasuredWidth();
+                if (width > 0) {
+                    if (View.MeasureSpec.getMode(widthSpec) == View.MeasureSpec.AT_MOST) {
+                        width = Math.min(width, View.MeasureSpec.getSize(widthSpec));
+                    }
+                    if (width > 0) widthSpec = View.MeasureSpec.makeMeasureSpec(
+                            width, View.MeasureSpec.EXACTLY);
+                }
+            }
+            super.onMeasure(widthSpec, heightSpec);
+        }
+    }
+}
