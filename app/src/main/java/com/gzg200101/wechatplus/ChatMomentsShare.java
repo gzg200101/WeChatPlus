@@ -554,8 +554,16 @@ public final class ChatMomentsShare {
                     + (anchor == null ? "null" : anchor.getClass().getName())
                     + " content=" + (root == null ? "null" : root.getClass().getName()));
             Object mediaMessage = resolveMediaMessageFromAnchor(anchor);
+            if (mediaMessage == null && anchor != null) {
+                mediaMessage = resolveNativeMessageObject(
+                        anchor.getTag(), 0, new java.util.IdentityHashMap<>());
+            }
+            if (isSupportedMediaMessage(mediaMessage)) {
+                diagnostic("[native-menu] media anchor handled by WCX MenuItem binding; skip popup fallback");
+                return;
+            }
             captureFromAnchor(anchor);
-            if (root != null) prepareMenuRoot(root, popup, anchor, mediaMessage);
+            if (root != null) prepareMenuRoot(root, popup, anchor, null);
         } catch (Throwable error) {
             diagnostic("popup inspection skipped kind=" + error.getClass().getSimpleName());
         }
@@ -623,7 +631,12 @@ public final class ChatMomentsShare {
                     + decorRoot.getClass().getName()
                     + " children=" + (decorRoot instanceof ViewGroup
                             ? ((ViewGroup) decorRoot).getChildCount() : 0));
-            prepareMenuRoot(decorRoot, null, null, null);
+            // The WindowManager root has no reliable message identity. WCX binds
+            // media at native Menu creation; text uses the anchored PopupWindow hook.
+            // Never inject an unbound fallback item into an arbitrary popup.
+            if (decorRoot.findViewWithTag(ITEM_TAG) == null) {
+                diagnostic("Window root has no anchored share item; skip unbound fallback");
+            }
         } catch (Throwable error) {
             diagnostic("window menu inspection skipped kind="
                     + error.getClass().getSimpleName());
