@@ -43,7 +43,7 @@ final class ChatImagePathResolver {
     static String resolve(Context context, ClassLoader loader, Object nativeMessage) {
         if (nativeMessage == null) return "";
         return resolve(context, loader, nativeMessage,
-                readString(nativeMessage, "getContent", "field_content", "content"),
+                readMessageContent(nativeMessage),
                 readString(nativeMessage, "getImgPath", "field_imgPath", "imgPath"));
     }
 
@@ -179,6 +179,17 @@ final class ChatImagePathResolver {
                 return ((Number) value).longValue();
         }
         return 0L;
+    }
+
+    private static String readMessageContent(Object source) {
+        String value = readString(source, "getContent", "field_content", "content");
+        if (!TextUtils.isEmpty(value)) return value;
+        try {
+            Method method = source.getClass().getMethod("j");
+            Object result = method.invoke(source);
+            if (result instanceof String) return (String) result;
+        } catch (Throwable ignored) { }
+        return "";
     }
 
     private static String readString(Object source, String getter, String field, String fallback) {
