@@ -551,6 +551,11 @@ public final class ChatMomentsShare {
             diagnostic("PopupWindow show observed anchor="
                     + (anchor == null ? "null" : anchor.getClass().getName())
                     + " content=" + (root == null ? "null" : root.getClass().getName()));
+            View scope = anchor != null ? anchor : root;
+            if (scope == null || !isChatActivity(scope)) {
+                diagnostic("chat share menu skipped outside ChattingUI");
+                return;
+            }
             captureFromAnchor(anchor);
             if (root != null) prepareMenuRoot(root, popup);
         } catch (Throwable error) {
@@ -620,11 +625,39 @@ public final class ChatMomentsShare {
                     + decorRoot.getClass().getName()
                     + " children=" + (decorRoot instanceof ViewGroup
                             ? ((ViewGroup) decorRoot).getChildCount() : 0));
+            if (!isChatActivity(decorRoot)) {
+                diagnostic("window share menu skipped outside ChattingUI");
+                return;
+            }
             prepareMenuRoot(decorRoot, null);
         } catch (Throwable error) {
             diagnostic("window menu inspection skipped kind="
                     + error.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * The chat-message share action must never be injected into the Moments
+     * timeline context menu. Resolve the owning Activity from the popup/decor
+     * context and allow only WeChat's chat UI.
+     */
+    private static boolean isChatActivity(View view) {
+        if (view == null) return false;
+        Context current = view.getContext();
+        for (int i = 0; i < 8 && current != null; i++) {
+            if (current instanceof Activity) {
+                String name = current.getClass().getName();
+                return "com.tencent.mm.ui.chatting.ChattingUI".equals(name)
+                        || (name.startsWith("com.tencent.mm.ui.chatting.")
+                                && name.contains("ChattingUI"));
+            }
+            if (current instanceof ContextWrapper) {
+                current = ((ContextWrapper) current).getBaseContext();
+            } else {
+                break;
+            }
+        }
+        return false;
     }
 
     private static void prepareMenuRoot(View root, PopupWindow popup) {
