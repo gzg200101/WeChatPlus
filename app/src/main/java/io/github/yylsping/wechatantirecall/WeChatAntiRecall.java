@@ -523,6 +523,85 @@ public final class WeChatAntiRecall extends XposedModule {
         return out.append("}").toString();
     }
 
+    /**
+     * Describe only runtime classes in the first two object-field levels; never log field values.
+     * This is used to identify the native message nested in the video MVVM binding state.
+     */
+    private static String describeVideoRuntimeGraph(Object... roots) {
+        StringBuilder out = new StringBuilder();
+        java.util.IdentityHashMap<Object, Boolean> seen = new java.util.IdentityHashMap<>();
+        int[] budget = new int[]{36};
+        if (roots != null) {
+            for (int i = 0; i < roots.length; i++) {
+                if (i > 0) out.append(";");
+                describeVideoRuntimeGraphNode(roots[i], "arg" + i, 0, out, seen, budget);
+            }
+        }
+        return out.toString();
+    }
+
+    private static void describeVideoRuntimeGraphNode(Object value, String label, int depth,
+            StringBuilder out, java.util.IdentityHashMap<Object, Boolean> seen, int[] budget) {
+        if (value == null || budget[0] <= 0) return;
+        Class<?> type = value.getClass();
+        out.append(label).append("=").append(type.getName());
+        if (depth >= 2 || type.isPrimitive() || type == String.class
+                || value instanceof View || type.getName().startsWith("java.")
+                || type.getName().startsWith("android.")) return;
+        if (seen.put(value, Boolean.TRUE) != null) return;
+        for (Class<?> current = type; current != null && current != Object.class && budget[0] > 0;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field : current.getDeclaredFields()) {
+                if (budget[0]-- <= 0) break;
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || field.getType().isPrimitive() || field.getType() == String.class
+                        || View.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object nested = field.get(value);
+                    if (nested != null) {
+                        out.append("{").append(field.getName()).append(":");
+                        describeVideoRuntimeGraphNode(nested, field.getName(), depth + 1,
+                                out, seen, budget);
+                        out.append("}");
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }
+    }
+
+    private static Object findVideoNativeMessage(Object first, Object second) {
+        java.util.IdentityHashMap<Object, Boolean> seen = new java.util.IdentityHashMap<>();
+        Object found = findVideoNativeMessageNode(first, 0, seen);
+        return found != null ? found : findVideoNativeMessageNode(second, 0, seen);
+    }
+
+    private static Object findVideoNativeMessageNode(Object value, int depth,
+            java.util.IdentityHashMap<Object, Boolean> seen) {
+        if (value == null || depth > 3 || value instanceof View) return null;
+        Class<?> type = value.getClass();
+        if ("com.tencent.mm.storage.f9".equals(type.getName())) return value;
+        if (type.isPrimitive() || type == String.class || type.getName().startsWith("java.")
+                || type.getName().startsWith("android.") || seen.put(value, Boolean.TRUE) != null) {
+            return null;
+        }
+        for (Class<?> current = type; current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            for (java.lang.reflect.Field field : current.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || field.getType().isPrimitive() || field.getType() == String.class
+                        || View.class.isAssignableFrom(field.getType())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object nested = field.get(value);
+                    Object found = findVideoNativeMessageNode(nested, depth + 1, seen);
+                    if (found != null) return found;
+                } catch (Throwable ignored) { }
+            }
+        }
+        return null;
+    }
+
     /** Full method signatures for the small f9 model only; never invokes methods. */
     private static String describeMethodSignatures(Class<?> type) {
         if (type == null) return "none";
@@ -1108,10 +1187,11 @@ public final class WeChatAntiRecall extends XposedModule {
                                     Class<?> holderClass = holder == null ? null : holder.getClass();
                                     Class<?> modelClass = null;
                                     try {
+                                        // Field h is hp5.p0 (an OnLayoutChangeListener), not the message model.
+                                        // Keep it as a class-only diagnostic; never cache it as a message.
                                         Field modelField = videoViewClass.getDeclaredField("h");
                                         modelField.setAccessible(true);
                                         Object model = modelField.get(receiver);
-                                        ChatMomentsShare.captureNativeMessage(model, "video");
                                         modelClass = model == null ? null : model.getClass();
                                     } catch (Throwable modelError) {
                                         info("[ChatMomentsShare][video-model] field inspection failed: "
@@ -1131,6 +1211,47 @@ public final class WeChatAntiRecall extends XposedModule {
                             return chain.proceed();
                         });
                 info("[ChatMomentsShare] exact ChattingVideoMvvmView touch probe installed");
+
+                // The view's e(r91.p,r91.p) binding method receives MVVM row state.
+                // Inspect runtime argument graphs to locate the actual f9 native message;
+                // do not assume the listener field h is the message.
+                try {
+                    Class<?> bindingType = Class.forName("r91.p", false, hostClassLoader);
+                    Method bindMethod = videoViewClass.getDeclaredMethod(
+                            "e", bindingType, bindingType);
+                    bindMethod.setAccessible(true);
+                    hook(bindMethod)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("wechatplus.chatmoments.video-view.binding")
+                            .intercept(chain -> {
+                                try {
+                                    Object receiver = chain.getThisObject();
+                                    if (receiver != null) {
+                                        Object first = chain.getArg(0);
+                                        Object second = chain.getArg(1);
+                                        info("[ChatMomentsShare][video-binding] arg0="
+                                                + describeClassShape(first == null ? null : first.getClass())
+                                                + " graph0=" + describeVideoRuntimeGraph(first)
+                                                + " arg1="
+                                                + describeClassShape(second == null ? null : second.getClass())
+                                                + " graph1=" + describeVideoRuntimeGraph(second));
+                                        Object nativeMessage = findVideoNativeMessage(first, second);
+                                        if (nativeMessage != null) {
+                                            ChatMomentsShare.captureNativeMessage(nativeMessage, "video");
+                                            info("[ChatMomentsShare][video-binding] native f9 message captured");
+                                        }
+                                    }
+                                } catch (Throwable bindingError) {
+                                    info("[ChatMomentsShare][video-binding] probe="
+                                            + bindingError.getClass().getSimpleName());
+                                }
+                                return chain.proceed();
+                            });
+                    info("[ChatMomentsShare] video MVVM binding probe installed");
+                } catch (Throwable bindingHookError) {
+                    info("[ChatMomentsShare] video MVVM binding hook unavailable: "
+                            + bindingHookError.getClass().getSimpleName());
+                }
             } catch (Throwable videoProbeError) {
                 info("[ChatMomentsShare] video view touch probe unavailable: "
                         + videoProbeError.getClass().getSimpleName());
