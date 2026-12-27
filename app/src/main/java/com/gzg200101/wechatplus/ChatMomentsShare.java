@@ -261,6 +261,42 @@ public final class ChatMomentsShare {
         }
     }
 
+    private static volatile Object selectedNativeMessage;
+    private static volatile String selectedNativeKind;
+    private static volatile long selectedNativeAt;
+
+    /**
+     * Retain the native message model attached to the pressed media row.
+     * The object is kept only in memory; no message body or path is logged.
+     */
+    public static void captureNativeMessage(Object message, String kind) {
+        if (message == null) return;
+        try {
+            Class<?> type = message.getClass();
+            selectedNativeMessage = message;
+            selectedNativeKind = kind == null ? "unknown" : kind;
+            selectedNativeAt = SystemClock.uptimeMillis();
+            diagnostic("[native-message] captured kind=" + selectedNativeKind
+                    + " model=" + type.getName()
+                    + " msgIdGetter=" + hasNoArgMethod(type, "getMsgId")
+                    + " typeGetter=" + hasNoArgMethod(type, "getType"));
+        } catch (Throwable error) {
+            diagnostic("[native-message] capture failed kind="
+                    + error.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean hasNoArgMethod(Class<?> type, String name) {
+        for (Class<?> current = type; current != null && current != Object.class;
+                current = current.getSuperclass()) {
+            try {
+                current.getDeclaredMethod(name);
+                return true;
+            } catch (NoSuchMethodException ignored) { }
+        }
+        return false;
+    }
+
     private ChatMomentsShare() { }
 
     /**
