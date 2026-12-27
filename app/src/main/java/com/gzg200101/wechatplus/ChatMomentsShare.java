@@ -553,8 +553,9 @@ public final class ChatMomentsShare {
             diagnostic("PopupWindow show observed anchor="
                     + (anchor == null ? "null" : anchor.getClass().getName())
                     + " content=" + (root == null ? "null" : root.getClass().getName()));
+            Object mediaMessage = resolveMediaMessageFromAnchor(anchor);
             captureFromAnchor(anchor);
-            if (root != null) prepareMenuRoot(root, popup);
+            if (root != null) prepareMenuRoot(root, popup, anchor, mediaMessage);
         } catch (Throwable error) {
             diagnostic("popup inspection skipped kind=" + error.getClass().getSimpleName());
         }
@@ -622,16 +623,141 @@ public final class ChatMomentsShare {
                     + decorRoot.getClass().getName()
                     + " children=" + (decorRoot instanceof ViewGroup
                             ? ((ViewGroup) decorRoot).getChildCount() : 0));
-            prepareMenuRoot(decorRoot, null);
+            prepareMenuRoot(decorRoot, null, null, null);
         } catch (Throwable error) {
             diagnostic("window menu inspection skipped kind="
                     + error.getClass().getSimpleName());
         }
     }
 
-    private static void prepareMenuRoot(View root, PopupWindow popup) {
-        if (root.findViewWithTag(ITEM_TAG) != null) {
-            android.util.Log.d(TAG, "share item already present root=" + root.getClass().getName());
+    /**
+     * Resolve the native message from the exact popup anchor, following WCX's
+     * message-tag -> storage-message binding instead of falling back to text.
+     */
+    private static Object resolveMediaMessageFromAnchor(View anchor) {
+        if (anchor == null) return null;
+        View current = anchor;
+        for (int level = 0; current != null && level < 12; level++) {
+            Object found = resolveNativeMessageObject(
+                    current.getTag(), 0, new java.util.IdentityHashMap<>());
+            if (isSupportedMediaMessage(found)) return found;
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        // Video rows bind their f9 model before the popup is opened. Use that
+        // captured model only when the actual popup anchor belongs to a video row.
+        if (isMediaAnchor(anchor)) {
+            Object captured = selectedNativeMessage;
+            long age = selectedNativeAt == 0L ? Long.MAX_VALUE
+                    : SystemClock.uptimeMillis() - selectedNativeAt;
+            if (captured != null && age >= 0L && age <= 30000L
+                    && isSupportedMediaMessage(captured)) {
+                String kind = selectedNativeKind;
+                if ((isVideoMessage(captured) && "video".equals(kind))
+                        || (isImageMessage(captured) && "image".equals(kind))) {
+                    return captured;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Object resolveNativeMessageObject(
+            Object source, int depth, java.util.IdentityHashMap<Object, Boolean> seen) {
+        if (source == null || depth > 3 || seen.put(source, Boolean.TRUE) != null) return null;
+        String className = source.getClass().getName();
+        if (className.startsWith("com.tencent.mm.storage.")
+                && isSupportedMediaMessage(source)) return source;
+        Class<?> current = source.getClass();
+        while (current != null && current != Object.class) {
+            for (Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                try {
+                    field.setAccessible(true);
+                    Object found = resolveNativeMessageObject(
+                            field.get(source), depth + 1, seen);
+                    if (found != null) return found;
+                } catch (Throwable ignored) { }
+            }
+            for (Method method : current.getDeclaredMethods()) {
+                if (Modifier.isStatic(method.getModifiers())
+                        || method.getParameterTypes().length != 0
+                        || !method.getReturnType().getName().startsWith("com.tencent.mm.storage.")) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    Object value = method.invoke(source);
+                    if (isSupportedMediaMessage(value)) return value;
+                } catch (Throwable ignored) { }
+            }
+            current = current.getSuperclass();
+        }
+        return null;
+    }
+
+    private static boolean isSupportedMediaMessage(Object message) {
+        return isImageMessage(message) || isVideoMessage(message);
+    }
+
+    private static boolean isImageMessage(Object message) {
+        return readNativeMessageType(message) == 3;
+    }
+
+    private static boolean isVideoMessage(Object message) {
+        int type = readNativeMessageType(message);
+        return type == 43 || type == 62;
+    }
+
+    private static int readNativeMessageType(Object message) {
+        if (message == null) return -1;
+        try {
+            Method getter = message.getClass().getMethod("getType");
+            Object value = getter.invoke(message);
+            if (value instanceof Number) return ((Number) value).intValue();
+        } catch (Throwable ignored) { }
+        for (String name : new String[]{"field_type", "type"}) {
+            for (Class<?> current = message.getClass();
+                    current != null && current != Object.class;
+                    current = current.getSuperclass()) {
+                try {
+                    Field field = current.getDeclaredField(name);
+                    field.setAccessible(true);
+                    Object value = field.get(message);
+                    if (value instanceof Number) return ((Number) value).intValue();
+                } catch (Throwable ignored) { }
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isMediaAnchor(View anchor) {
+        View current = anchor;
+        for (int level = 0; current != null && level < 12; level++) {
+            String name = current.getClass().getName();
+            if (name.contains("ChattingImgMvvmView")
+                    || name.contains("ChattingVideoMvvmView")) return true;
+            ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
+    private static void prepareMenuRoot(
+            View root, PopupWindow popup, View anchor, Object mediaMessage) {
+        final Object boundMediaMessage = mediaMessage;
+        View existingItem = root.findViewWithTag(ITEM_TAG);
+        if (existingItem != null) {
+            existingItem.setOnClickListener(v -> {
+                try { if (popup != null) popup.dismiss(); } catch (Throwable ignored) { }
+                if (boundMediaMessage != null) {
+                    shareNativeMessage(root, boundMediaMessage);
+                } else if (isMediaAnchor(anchor)) {
+                    toast(root, "未能读取这条图片或视频消息，请重新长按媒体消息");
+                } else {
+                    shareSelected(root);
+                }
+            });
             return;
         }
         TextView favoriteLabel = findFavoriteLabel(root, new int[]{0});
@@ -713,7 +839,13 @@ public final class ChatMomentsShare {
         item.setOnClickListener(v -> {
             try { if (popup != null) popup.dismiss(); }
             catch (Throwable ignored) { }
-            shareSelected(root);
+            if (boundMediaMessage != null) {
+                shareNativeMessage(root, boundMediaMessage);
+            } else if (isMediaAnchor(anchor)) {
+                toast(root, "未能读取这条图片或视频消息，请重新长按媒体消息");
+            } else {
+                shareSelected(root);
+            }
         });
 
         ViewGroup.LayoutParams original = nativeItem.getLayoutParams();
