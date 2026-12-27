@@ -813,13 +813,21 @@ public final class WeChatAntiRecall extends XposedModule {
                                         ((android.view.ContextMenu) rawMenu).add(
                                                 0, 0x57504331, 900, "转发到朋友圈");
                                 item.setOnMenuItemClickListener(clicked -> {
+                                    Context anchorContext = anchor.getContext();
+                                    Activity activity = findActivity(anchorContext);
+                                    info("[SnsRepost] menu clicked; anchorContext="
+                                            + (anchorContext == null ? "null"
+                                                    : anchorContext.getClass().getName())
+                                            + " activity="
+                                            + (activity == null ? "null"
+                                                    : activity.getClass().getName()));
                                     try {
-                                        Activity activity = findActivity(anchor.getContext());
-                                        if (activity == null || activity.isFinishing()
-                                                || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
-                                            return true;
-                                        }
                                         if (imagePost || videoPost) {
+                                            if (activity == null || activity.isFinishing()
+                                                    || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+                                                info("[SnsRepost] media click ignored: valid Activity unavailable");
+                                                return true;
+                                            }
                                             SnsRepostMedia mediaForwarder = snsRepostMedia;
                                             if (mediaForwarder == null) {
                                                 Toast.makeText(activity, "朋友圈媒体转发组件未初始化",
@@ -833,13 +841,31 @@ public final class WeChatAntiRecall extends XposedModule {
                                                     "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
                                             intent.putExtra("Ksnsupload_type", 9);
                                             intent.putExtra("Kdescription", text);
-                                            activity.startActivity(intent);
+                                            if (activity != null && !activity.isFinishing()
+                                                    && !(Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+                                                activity.startActivity(intent);
+                                            } else {
+                                                Context launchContext = hostContext != null
+                                                        ? hostContext : anchorContext;
+                                                if (launchContext == null) {
+                                                    info("[SnsRepost] text click failed: no launch Context");
+                                                    return true;
+                                                }
+                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                launchContext.startActivity(intent);
+                                            }
+                                            info("[SnsRepost] text editor launch requested");
                                         }
                                     } catch (Throwable error) {
                                         info("[SnsRepost] open editor failed: "
-                                                + error.getClass().getSimpleName());
-                                        Toast.makeText(anchor.getContext(),
-                                                "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
+                                                + error.getClass().getSimpleName() + ":"
+                                                + String.valueOf(error.getMessage()));
+                                        Context toastContext = anchorContext != null
+                                                ? anchorContext : hostContext;
+                                        if (toastContext != null) {
+                                            Toast.makeText(toastContext,
+                                                    "打开朋友圈编辑界面失败", Toast.LENGTH_SHORT).show();
+                                        }
                                     }
                                     return true;
                                 });
