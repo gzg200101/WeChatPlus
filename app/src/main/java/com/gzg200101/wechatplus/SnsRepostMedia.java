@@ -34,6 +34,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Minimal Java adaptation of WCX's native Moments media resolver.
@@ -49,6 +50,7 @@ public final class SnsRepostMedia {
     });
 
     private final Context context;
+    private final Consumer<String> logger;
     private final ClassLoader loader;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Method snsRoot;
@@ -64,7 +66,8 @@ public final class SnsRepostMedia {
     private final Method videoService;
     private final Method videoDownload;
 
-    public SnsRepostMedia(Context context, ClassLoader loader, DexKitBridge bridge) {
+    public SnsRepostMedia(Context context, ClassLoader loader, DexKitBridge bridge, Consumer<String> logger) {
+        this.logger = logger;
         this.context = context.getApplicationContext() != null
                 ? context.getApplicationContext() : context;
         this.loader = loader;
@@ -131,17 +134,24 @@ public final class SnsRepostMedia {
                         && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
     }
 
+    private void trace(String message) {
+        try { if (logger != null) logger.accept(message); } catch (Throwable ignored) { }
+    }
+
     public boolean isReady() {
         return snsRoot != null && mediaDirectory != null && bigImageName != null
                 && (videoFinishedPath != null || videoFullPath != null || videoPath != null);
     }
 
     public void forward(Activity activity, Object timeline, String text, int type) {
-        if (activity == null || timeline == null) return;
+        if (activity == null || timeline == null) { trace("forward skipped: activity or timeline is null"); return; }
+        trace("forward accepted type=" + type + " timeline=" + timeline.getClass().getName());
         WORKER.execute(() -> {
+            trace("worker started type=" + type);
             try {
                 Object content = readField(timeline, "ContentObj");
                 List<Object> media = mediaObjects(content);
+                trace("media objects resolved count=" + media.size());
                 if (media.isEmpty()) throw new IllegalStateException("朋友圈媒体列表为空");
                 if (type == 1 || type == 54) {
                     if (media.size() > 9) throw new IllegalStateException("图片数量超过朋友圈限制");
@@ -160,7 +170,11 @@ public final class SnsRepostMedia {
                     Object nativeMedia = media.get(0);
                     String id = mediaId(nativeMedia);
                     String snsId = stringField(timeline, "Id");
+                    trace("video resolve entered snsId=" + (snsId == null ? "null" : "present")
+                            + " mediaId=" + (id == null ? "null" : "present")
+                            + " mediaClass=" + nativeMedia.getClass().getName());
                     String source = resolveVideo(snsId, id, nativeMedia);
+                    trace("video resolve returned=" + (source != null));
                     if (source == null) throw new IllegalStateException("朋友圈视频尚未缓存或下载失败");
                     String localVideo = materialize(source, "sns_video_" + safe(id) + ".mp4");
                     if (localVideo == null || !usableVideo(localVideo)) throw new IllegalStateException("视频文件无效");
@@ -180,6 +194,7 @@ public final class SnsRepostMedia {
                 }
             } catch (Throwable error) {
                 String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+                trace("media repost failed: " + message + " error=" + error.getClass().getName());
                 activity.runOnUiThread(() -> Toast.makeText(activity, message, Toast.LENGTH_LONG).show());
                 android.util.Log.w("WeChatPlus-SnsRepost", "media repost failed", error);
             }
