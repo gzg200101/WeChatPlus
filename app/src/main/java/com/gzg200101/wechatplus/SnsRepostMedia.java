@@ -16,7 +16,10 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher;
 import org.luckypray.dexkit.result.MethodData;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -211,28 +214,132 @@ public final class SnsRepostMedia {
         String tableId = snsId == null || snsId.isEmpty() ? id : snsId;
         String path = invokeString(videoFullPath, null, tableId, media);
         if (!exists(path)) path = invokeString(videoPath, null, media);
-        if (!exists(path)) {
-            triggerVideoDownload(tableId, id, media);
+        if (exists(path)) {
+            android.util.Log.i("WeChatPlus-SnsRepost", "native video cache hit");
+            return path;
+        }
+
+        // Match WCX: only wait for the native cache when WeChat confirms that
+        // its download task was actually accepted. Otherwise fall through immediately.
+        boolean requested = triggerVideoDownload(tableId, id, media);
+        android.util.Log.i("WeChatPlus-SnsRepost",
+                "native video request=" + requested
+                        + " service=" + (videoService != null)
+                        + " download=" + (videoDownload != null));
+        if (requested) {
             long until = SystemClock.elapsedRealtime() + 90000L;
             while (SystemClock.elapsedRealtime() < until) {
                 SystemClock.sleep(500L);
                 path = invokeString(videoFullPath, null, tableId, media);
                 if (!exists(path)) path = invokeString(videoPath, null, media);
-                if (exists(path)) break;
+                if (exists(path)) {
+                    android.util.Log.i("WeChatPlus-SnsRepost", "native video download completed");
+                    return path;
+                }
             }
         }
-        return exists(path) ? path : null;
+
+        String url = mediaUrl(media);
+        android.util.Log.i("WeChatPlus-SnsRepost", "remote video url available=" + (url != null));
+        String downloaded = downloadRemoteVideo(url, id);
+        if (downloaded != null && usableVideo(downloaded)) {
+            android.util.Log.i("WeChatPlus-SnsRepost", "remote video download completed bytes="
+                    + new File(downloaded).length());
+            return downloaded;
+        }
+        if (downloaded != null) new File(downloaded).delete();
+        android.util.Log.w("WeChatPlus-SnsRepost", "video resolution exhausted; no usable source");
+        return null;
     }
 
-    private void triggerVideoDownload(String snsId, String id, Object media) {
-        if (videoService == null || videoDownload == null) return;
-        callMain(() -> {
+    private boolean triggerVideoDownload(String snsId, String id, Object media) {
+        if (videoService == null || videoDownload == null
+                || !videoDownload.getParameterTypes()[0].isInstance(media)) return false;
+        Object result = callMain(() -> {
             Object service = videoService.invoke(null);
-            if (service != null && videoDownload.getDeclaringClass().isInstance(service)) {
-                videoDownload.invoke(service, media, 1, snsId, false, true, 31, id);
-            }
-            return null;
+            if (service == null || !videoDownload.getDeclaringClass().isInstance(service)) return false;
+            Object accepted = videoDownload.invoke(service, media, 1, snsId, false, true, 31, id);
+            return accepted instanceof Boolean && (Boolean) accepted;
         });
+        return Boolean.TRUE.equals(result);
+    }
+
+    private String mediaUrl(Object media) {
+        String standardThumb = decodeUrl(stringField(media, "o"));
+        String version58Thumb = decodeUrl(stringField(media, "q"));
+        String standardUrl = decodeUrl(stringField(media, "i"));
+        String version58Url = decodeUrl(stringField(media, "n"));
+        String candidate = !version58Thumb.isEmpty() ? version58Url
+                : !standardThumb.isEmpty() ? standardUrl
+                : (!standardUrl.isEmpty() ? standardUrl : version58Url);
+        return candidate.startsWith("https://") || candidate.startsWith("http://")
+                ? candidate : null;
+    }
+
+    private String decodeUrl(String value) {
+        return value == null ? "" : value.trim()
+                .replace("&amp;", "&").replace("&#38;", "&");
+    }
+
+    private String downloadRemoteVideo(String url, String id) {
+        if (url == null || url.isEmpty()) return null;
+        File dir = new File(context.getCacheDir(), "wechatplus_sns_repost");
+        if (!dir.exists() && !dir.mkdirs()) return null;
+        File target = new File(dir, "remote_video_" + safe(id) + ".mp4");
+        File part = new File(dir, "remote_video_" + safe(id) + ".part");
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(30000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", "MicroMessenger Client");
+            int code = connection.getResponseCode();
+            if (code < 200 || code >= 300) {
+                android.util.Log.w("WeChatPlus-SnsRepost", "remote video HTTP status=" + code);
+                return null;
+            }
+            long declared = connection.getContentLengthLong();
+            if (declared > 512L * 1024L * 1024L) return null;
+            try (InputStream input = connection.getInputStream();
+                 FileOutputStream output = new FileOutputStream(part, false)) {
+                byte[] buffer = new byte[64 * 1024];
+                long total = 0;
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    if (total > 512L * 1024L * 1024L) {
+                        throw new IllegalStateException("朋友圈视频文件过大");
+                    }
+                    output.write(buffer, 0, count);
+                }
+                output.flush();
+            }
+            if (!part.isFile() || part.length() == 0) return null;
+            if (target.exists()) target.delete();
+            if (!part.renameTo(target)) {
+                try (InputStream input = new java.io.FileInputStream(part);
+                     FileOutputStream output = new FileOutputStream(target, false)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
+                part.delete();
+            }
+            return target.isFile() && target.length() > 0 ? target.getAbsolutePath() : null;
+        } catch (Throwable error) {
+            android.util.Log.w("WeChatPlus-SnsRepost", "remote video download failed: "
+                    + error.getClass().getSimpleName());
+            part.delete();
+            target.delete();
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private String safe(String value) {
+        return Integer.toHexString((value == null ? "sns" : value).hashCode());
     }
 
     private List<Object> mediaObjects(Object content) {
