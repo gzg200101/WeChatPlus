@@ -19,6 +19,7 @@ on:
       - "debug/sns-video-resolver-438"
       - "debug/sns-video-resolver-439"
       - "fix/sns-video-native-model-440"
+      - "fix/wcx-native-sns-snapshot-441"
   workflow_dispatch:
 
 jobs:
