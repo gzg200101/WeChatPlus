@@ -56,6 +56,7 @@ public final class SnsRepostMedia {
     private final Method bigImageName;
     private final Method videoPath;
     private final Method videoFullPath;
+    private final Method videoFinishedPath;
     private final Method videoThumbPath;
     private final Method imageManager;
     private final Method imageDownload;
@@ -94,9 +95,18 @@ public final class SnsRepostMedia {
                         && m.getParameterTypes()[1] != String.class
                         && m.getReturnType() == String.class
                         && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
+        videoFinishedPath = locate(bridge,
+                new String[]{"isDownloadFinish", "it don't download video[%s] finish. file[%b], return null."},
+                m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == String.class
+                        && !m.getParameterTypes()[1].isPrimitive()
+                        && m.getReturnType() == String.class
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         videoThumbPath = locate(bridge, new String[]{"getSnsVideoThumbImagePath"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1
-                        && m.getReturnType() == String.class);
+                        && !m.getParameterTypes()[0].isPrimitive()
+                        && m.getReturnType() == String.class
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         imageManager = locate(bridge, new String[]{"getSnsDownManager", "com.tencent.mm.plugin.sns.model.SnsCore"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 0
                         && !m.getReturnType().isPrimitive() && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
@@ -123,7 +133,7 @@ public final class SnsRepostMedia {
 
     public boolean isReady() {
         return snsRoot != null && mediaDirectory != null && bigImageName != null
-                && (videoPath != null || videoFullPath != null);
+                && (videoFinishedPath != null || videoFullPath != null || videoPath != null);
     }
 
     public void forward(Activity activity, Object timeline, String text, int type) {
@@ -219,31 +229,35 @@ public final class SnsRepostMedia {
 
     private String resolveVideo(String snsId, String id, Object media) throws Exception {
         String tableId = snsId == null || snsId.isEmpty() ? id : snsId;
-        String path = invokeString(videoFullPath, null, tableId, media);
-        if (!exists(path)) path = invokeString(videoPath, null, media);
-        if (exists(path)) {
-            android.util.Log.i("WeChatPlus-SnsRepost", "native video cache hit");
+
+        // WCX order: isDownloadFinish first, then getSnsVideoFullPath.
+        // Validate the actual media instead of treating path existence as completion.
+        String path = resolveNativeVideoPath(tableId, id, media);
+        if (path != null) {
+            android.util.Log.i("WeChatPlus-SnsRepost",
+                    "native video cache hit bytes=" + new File(path).length());
             return path;
         }
 
-        // Match WCX: only wait for the native cache when WeChat confirms that
-        // its download task was actually accepted. Otherwise fall through immediately.
         boolean requested = triggerVideoDownload(tableId, id, media);
         android.util.Log.i("WeChatPlus-SnsRepost",
                 "native video request=" + requested
                         + " service=" + (videoService != null)
-                        + " download=" + (videoDownload != null));
+                        + " download=" + (videoDownload != null)
+                        + " finishedPath=" + (videoFinishedPath != null)
+                        + " fullPath=" + (videoFullPath != null));
         if (requested) {
             long until = SystemClock.elapsedRealtime() + 90000L;
             while (SystemClock.elapsedRealtime() < until) {
                 SystemClock.sleep(500L);
-                path = invokeString(videoFullPath, null, tableId, media);
-                if (!exists(path)) path = invokeString(videoPath, null, media);
-                if (exists(path)) {
-                    android.util.Log.i("WeChatPlus-SnsRepost", "native video download completed");
+                path = resolveNativeVideoPath(tableId, id, media);
+                if (path != null) {
+                    android.util.Log.i("WeChatPlus-SnsRepost",
+                            "native video download completed bytes=" + new File(path).length());
                     return path;
                 }
             }
+            android.util.Log.w("WeChatPlus-SnsRepost", "native video wait timed out");
         }
 
         String url = mediaUrl(media);
@@ -256,6 +270,33 @@ public final class SnsRepostMedia {
         }
         if (downloaded != null) new File(downloaded).delete();
         android.util.Log.w("WeChatPlus-SnsRepost", "video resolution exhausted; no usable source");
+        return null;
+    }
+
+    private String resolveNativeVideoPath(String snsId, String id, Object media) {
+        Method[] methods = new Method[]{videoFinishedPath, videoFullPath};
+        for (Method method : methods) {
+            if (method == null || method.getParameterTypes().length != 2
+                    || !method.getParameterTypes()[1].isInstance(media)) continue;
+            String source = invokeString(method, null, snsId, media);
+            if (source == null || source.isEmpty()) continue;
+            String local = materialize(source, "sns_video_" + safe(id) + ".mp4");
+            if (local != null && usableVideo(local)) {
+                android.util.Log.i("WeChatPlus-SnsRepost",
+                        "native video path accepted method=" + method.getName()
+                                + " sourceExists=" + exists(source));
+                return local;
+            }
+            if (local != null) new File(local).delete();
+        }
+
+        // Older WeChat builds may expose only SnsVideoLogic.getSnsVideoPath(media).
+        String fallback = invokeString(videoPath, null, media);
+        if (fallback != null && !fallback.isEmpty()) {
+            String local = materialize(fallback, "sns_video_" + safe(id) + ".mp4");
+            if (local != null && usableVideo(local)) return local;
+            if (local != null) new File(local).delete();
+        }
         return null;
     }
 
