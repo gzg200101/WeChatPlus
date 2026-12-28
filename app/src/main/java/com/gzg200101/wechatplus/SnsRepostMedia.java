@@ -338,9 +338,6 @@ public final class SnsRepostMedia {
         }
     }
 
-    private String safe(String value) {
-        return Integer.toHexString((value == null ? "sns" : value).hashCode());
-    }
 
     private List<Object> mediaObjects(Object content) {
         if (content == null) return new ArrayList<>();
