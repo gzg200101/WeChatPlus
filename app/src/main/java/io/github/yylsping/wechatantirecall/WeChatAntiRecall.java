@@ -791,7 +791,8 @@ public final class WeChatAntiRecall extends XposedModule {
             System.loadLibrary("dexkit");
             bridge = org.luckypray.dexkit.DexKitBridge.create(
                     hostContext.getApplicationInfo().sourceDir);
-            snsRepostMedia = new SnsRepostMedia(hostContext, loader, bridge);
+            snsRepostMedia = new SnsRepostMedia(hostContext, loader, bridge,
+                    message -> info("[SnsRepost][Media] " + message));
             info("[SnsRepost] WCX media resolver initialized="
                     + snsRepostMedia.isReady());
             org.luckypray.dexkit.query.FindMethod query =
