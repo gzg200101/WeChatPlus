@@ -29,6 +29,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
+import java.util.IdentityHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -178,7 +180,9 @@ public final class SnsRepostMedia {
                     if (source == null) throw new IllegalStateException("朋友圈视频尚未缓存或下载失败");
                     String localVideo = materialize(source, "sns_video_" + safe(id) + ".mp4");
                     if (localVideo == null || !usableVideo(localVideo)) throw new IllegalStateException("视频文件无效");
-                    String thumbSource = invokeString(videoThumbPath, null, nativeMedia);
+                    Object thumbMedia = compatibleArgument(videoThumbPath, 0, nativeMedia);
+                    trace("video thumb media argument=" + (thumbMedia == null ? "missing" : thumbMedia.getClass().getName()));
+                    String thumbSource = thumbMedia == null ? null : invokeString(videoThumbPath, null, thumbMedia);
                     String localThumb = thumbSource == null ? null : materialize(thumbSource, "sns_video_" + safe(id) + ".jpg");
                     if (localThumb == null || !usableImage(localThumb)) localThumb = makeVideoThumb(localVideo, id);
                     if (localThumb == null) throw new IllegalStateException("视频封面生成失败");
@@ -284,15 +288,51 @@ public final class SnsRepostMedia {
 
     private boolean nonEmpty(String value) { return value != null && !value.isEmpty(); }
 
+    /**
+     * Some WeChat builds wrap the protobuf media item in another obfuscated model.
+     * Resolve the exact native parameter type from the object graph, as WCX does
+     * with its native media model, instead of forcing an incompatible argument.
+     */
+    private Object compatibleArgument(Method method, int parameterIndex, Object root) {
+        if (method == null || root == null || parameterIndex >= method.getParameterTypes().length) return null;
+        Class<?> expected = method.getParameterTypes()[parameterIndex];
+        if (expected.isInstance(root)) return root;
+        Set<Object> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        return findCompatibleObject(root, expected, visited, 0);
+    }
+
+    private Object findCompatibleObject(Object value, Class<?> expected, Set<Object> visited, int depth) {
+        if (value == null || depth > 4 || !visited.add(value)) return null;
+        if (expected.isInstance(value)) return value;
+        Class<?> type = value.getClass();
+        String name = type.getName();
+        if (name.startsWith("java.") || name.startsWith("android.") || type.isArray()) return null;
+        for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                try {
+                    field.setAccessible(true);
+                    Object nested = field.get(value);
+                    if (nested == null) continue;
+                    if (expected.isInstance(nested)) return nested;
+                    Object found = findCompatibleObject(nested, expected, visited, depth + 1);
+                    if (found != null) return found;
+                } catch (Throwable ignored) { }
+            }
+        }
+        return null;
+    }
+
     private String resolveNativeVideoPath(String snsId, String id, Object media) {
         Method[] methods = new Method[]{videoFinishedPath, videoFullPath};
         for (Method method : methods) {
             if (method == null) continue;
-            boolean compatible = method.getParameterTypes().length == 2
-                    && method.getParameterTypes()[1].isInstance(media);
-            trace("video path method=" + method.getName() + " compatible=" + compatible);
+            Object pathMedia = compatibleArgument(method, 1, media);
+            boolean compatible = pathMedia != null;
+            trace("video path method=" + method.getName() + " compatible=" + compatible
+                    + (compatible ? " argument=" + pathMedia.getClass().getName() : ""));
             if (!compatible) continue;
-            String source = invokeString(method, null, snsId, media);
+            String source = invokeString(method, null, snsId, pathMedia);
             trace("video path method=" + method.getName() + " returned=" + nonEmpty(source)
                     + (nonEmpty(source) ? " length=" + source.length() : ""));
             if (source == null || source.isEmpty()) continue;
@@ -305,7 +345,9 @@ public final class SnsRepostMedia {
             if (local != null) new File(local).delete();
         }
         if (videoPath != null) {
-            String fallback = invokeString(videoPath, null, media);
+            Object legacyMedia = compatibleArgument(videoPath, 0, media);
+            String fallback = legacyMedia == null ? null : invokeString(videoPath, null, legacyMedia);
+            trace("video legacy argument=" + (legacyMedia == null ? "missing" : legacyMedia.getClass().getName()));
             trace("video legacy path returned=" + nonEmpty(fallback)
                     + (nonEmpty(fallback) ? " length=" + fallback.length() : ""));
             if (nonEmpty(fallback)) {
@@ -324,12 +366,14 @@ public final class SnsRepostMedia {
             trace("video download skipped: service or method missing");
             return false;
         }
-        if (!videoDownload.getParameterTypes()[0].isInstance(media)) {
-            trace("video download skipped: media parameter mismatch expected="
+        Object downloadMedia = compatibleArgument(videoDownload, 0, media);
+        if (downloadMedia == null) {
+            trace("video download skipped: no compatible native media object expected="
                     + videoDownload.getParameterTypes()[0].getName()
-                    + " actual=" + media.getClass().getName());
+                    + " root=" + media.getClass().getName());
             return false;
         }
+        trace("video download argument selected=" + downloadMedia.getClass().getName());
         Object result = callMain(() -> {
             Object service = videoService.invoke(null);
             trace("video service instance=" + (service != null)
@@ -338,7 +382,7 @@ public final class SnsRepostMedia {
                 trace("video download skipped: service class mismatch");
                 return false;
             }
-            Object accepted = videoDownload.invoke(service, media, 1, snsId, false, true, 31, id);
+            Object accepted = videoDownload.invoke(service, downloadMedia, 1, snsId, false, true, 31, id);
             trace("video native method returned=" + accepted);
             return accepted instanceof Boolean && (Boolean) accepted;
         });
