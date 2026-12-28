@@ -327,7 +327,7 @@ public final class SnsRepostMedia {
         Method[] methods = new Method[]{videoFinishedPath, videoFullPath};
         for (Method method : methods) {
             if (method == null) continue;
-            Object pathMedia = compatibleArgument(method, 1, media);
+            Object pathMedia = method.getParameterTypes()[1].isInstance(media) ? media : null;
             boolean compatible = pathMedia != null;
             trace("video path method=" + method.getName() + " compatible=" + compatible
                     + (compatible ? " argument=" + pathMedia.getClass().getName() : ""));
@@ -366,14 +366,16 @@ public final class SnsRepostMedia {
             trace("video download skipped: service or method missing");
             return false;
         }
-        Object downloadMedia = compatibleArgument(videoDownload, 0, media);
+        // Match WCX exactly: the selected protobuf media object itself must be
+        // assignable to the native download API. No speculative object-graph unwrap.
+        Object downloadMedia = videoDownload.getParameterTypes()[0].isInstance(media) ? media : null;
         if (downloadMedia == null) {
-            trace("video download skipped: no compatible native media object expected="
+            trace("WCX native media type mismatch expected="
                     + videoDownload.getParameterTypes()[0].getName()
-                    + " root=" + media.getClass().getName());
+                    + " selected=" + media.getClass().getName());
             return false;
         }
-        trace("video download argument selected=" + downloadMedia.getClass().getName());
+        trace("WCX native media argument accepted=" + downloadMedia.getClass().getName());
         Object result = callMain(() -> {
             Object service = videoService.invoke(null);
             trace("video service instance=" + (service != null)
@@ -390,16 +392,37 @@ public final class SnsRepostMedia {
         return Boolean.TRUE.equals(result);
     }
 
+    // WCX mediaFromNative() also falls back to any direct URL string in the
+    // protobuf model when the version-specific i/n fields are absent.
     private String mediaUrl(Object media) {
-        String standardThumb = decodeUrl(stringField(media, "o"));
-        String version58Thumb = decodeUrl(stringField(media, "q"));
-        String standardUrl = decodeUrl(stringField(media, "i"));
-        String version58Url = decodeUrl(stringField(media, "n"));
+        String standardThumb = httpField(media, "o");
+        String version58Thumb = httpField(media, "q");
+        String standardUrl = httpField(media, "i");
+        String version58Url = httpField(media, "n");
         String candidate = !version58Thumb.isEmpty() ? version58Url
                 : !standardThumb.isEmpty() ? standardUrl
                 : (!standardUrl.isEmpty() ? standardUrl : version58Url);
-        return candidate.startsWith("https://") || candidate.startsWith("http://")
-                ? candidate : null;
+        if (isHttpUrl(candidate)) return decodeUrl(candidate);
+        for (Class<?> current = media.getClass();
+                current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (field.getType() != String.class || Modifier.isStatic(field.getModifiers())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(media);
+                    if (value instanceof String) {
+                        String url = decodeUrl((String) value);
+                        if (isHttpUrl(url)) return url;
+                    }
+                } catch (Throwable ignored) { }
+            }
+        }
+        return null;
+    }
+
+    private String httpField(Object source, String name) {
+        String value = decodeUrl(stringField(source, name));
+        return isHttpUrl(value) ? value : "";
     }
 
     private String decodeUrl(String value) {
@@ -465,45 +488,78 @@ public final class SnsRepostMedia {
     }
 
 
+    // Direct Java port of WCX SnsForwardContentResolver.firstMediaCollection().
+    // Do not select a random collection merely because its objects contain a String ID:
+    // WCX requires each candidate media object to contain both String and integer fields.
     private List<Object> mediaObjects(Object content) {
         if (content == null) return new ArrayList<>();
-        for (Class<?> c = content.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (Modifier.isStatic(f.getModifiers()) || !Collection.class.isAssignableFrom(f.getType())) continue;
+        for (Class<?> current = content.getClass();
+                current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())
+                        || !Collection.class.isAssignableFrom(field.getType())) continue;
                 try {
-                    f.setAccessible(true);
-                    Object raw = f.get(content);
+                    field.setAccessible(true);
+                    Object raw = field.get(content);
                     if (!(raw instanceof Collection)) continue;
                     ArrayList<Object> values = new ArrayList<>();
-                    boolean valid = true;
-                    for (Object item : (Collection<?>) raw) {
-                        if (item == null || mediaId(item) == null) { valid = false; break; }
-                        values.add(item);
+                    for (Object item : (Collection<?>) raw) if (item != null) values.add(item);
+                    boolean valid = !values.isEmpty();
+                    for (Object item : values) {
+                        if (!looksLikeMediaObject(item)) { valid = false; break; }
                     }
-                    if (valid && !values.isEmpty()) return values;
-                } catch (Throwable ignored) { }
+                    trace("WCX media collection field=" + field.getName()
+                            + " count=" + values.size() + " accepted=" + valid
+                            + (values.isEmpty() ? "" : " itemClass=" + values.get(0).getClass().getName()));
+                    if (valid) return values;
+                } catch (Throwable error) {
+                    trace("WCX media collection read failed field=" + field.getName()
+                            + " error=" + error.getClass().getSimpleName());
+                }
             }
         }
         return new ArrayList<>();
     }
 
+    private boolean looksLikeMediaObject(Object value) {
+        boolean hasString = false;
+        boolean hasInteger = false;
+        for (Class<?> current = value.getClass();
+                current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) continue;
+                Class<?> type = field.getType();
+                if (type == String.class) hasString = true;
+                if (type == int.class || type == Integer.class) hasInteger = true;
+            }
+        }
+        return hasString && hasInteger;
+    }
+
+    // Mirrors WCX mediaFromNative(): use protobuf field d, then a non-URL
+    // string field, and finally an identity fallback rather than rejecting the item.
     private String mediaId(Object media) {
         Object id = readField(media, "d");
-        if (!(id instanceof String) || ((String) id).trim().isEmpty()) {
-            for (Class<?> c = media.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
-                for (Field f : c.getDeclaredFields()) {
-                    if (f.getType() != String.class || Modifier.isStatic(f.getModifiers())) continue;
-                    try {
-                        f.setAccessible(true);
-                        Object value = f.get(media);
-                        if (value instanceof String && !((String) value).isEmpty()
-                                && !((String) value).startsWith("http")) return (String) value;
-                    } catch (Throwable ignored) { }
-                }
+        if (id instanceof String && !((String) id).trim().isEmpty()) return ((String) id).trim();
+        for (Class<?> current = media.getClass();
+                current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Field field : current.getDeclaredFields()) {
+                if (field.getType() != String.class || Modifier.isStatic(field.getModifiers())) continue;
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(media);
+                    if (value instanceof String) {
+                        String candidate = ((String) value).trim();
+                        if (!candidate.isEmpty() && !isHttpUrl(candidate)) return candidate;
+                    }
+                } catch (Throwable ignored) { }
             }
-            return null;
         }
-        return (String) id;
+        return Integer.toHexString(System.identityHashCode(media));
+    }
+
+    private boolean isHttpUrl(String value) {
+        return value != null && (value.startsWith("https://") || value.startsWith("http://"));
     }
 
     private String materialize(String source, String filename) {
