@@ -42,6 +42,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.ref.WeakReference;
 import java.util.LinkedHashMap;
 import java.util.Collections;
 import java.util.WeakHashMap;
@@ -755,7 +756,12 @@ public final class WeChatAntiRecall extends XposedModule {
     private final AtomicBoolean snsRepostHooksInstalled = new AtomicBoolean(false);
     private volatile SnsRepostMedia snsRepostMedia;
     private static final int SNS_REPOST_MENU_ID = 0x57504331;
-    private final Map<Integer, SnsRepostTarget> snsRepostTargets =
+    // Bind each injected menu item to its own target, matching WCX's
+    // MenuItem-identity binding. Keep an item-id fallback for WeChat wrappers
+    // that deliver a different MenuItem instance to onMMMenuItemSelected.
+    private final Map<MenuItem, SnsRepostTarget> snsRepostItemTargets =
+            Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private final Map<Integer, WeakReference<SnsRepostTarget>> snsRepostPendingTargets =
             Collections.synchronizedMap(new LinkedHashMap<>());
     private static final class SnsRepostTarget {
         final View anchor;
@@ -851,10 +857,13 @@ public final class WeChatAntiRecall extends XposedModule {
                                         : text.trim().isEmpty()) return result;
                                 SnsRepostTarget target = new SnsRepostTarget(
                                         anchor, timeline, text, snsType, mediaPost);
-                                ((android.view.ContextMenu) rawMenu).add(
+                                MenuItem repostItem = ((android.view.ContextMenu) rawMenu).add(
                                         0, SNS_REPOST_MENU_ID, 900, "转发到朋友圈");
-                                snsRepostTargets.clear();
-                                snsRepostTargets.put(SNS_REPOST_MENU_ID, target);
+                                if (repostItem != null) snsRepostItemTargets.put(repostItem, target);
+                                // Do not clear other menu-item bindings: nested/recreated
+                                // popup menus can be built before the selected item is clicked.
+                                snsRepostPendingTargets.put(
+                                        SNS_REPOST_MENU_ID, new WeakReference<>(target));
                                 info("[SnsRepost] post menu added; type=" + snsType
                                         + " media=" + mediaPost);
                             } catch (Throwable error) {
@@ -937,7 +946,13 @@ public final class WeChatAntiRecall extends XposedModule {
                                     if (!(rawItem instanceof android.view.MenuItem)) return result;
                                     android.view.MenuItem selected = (android.view.MenuItem) rawItem;
                                     if (selected.getItemId() != SNS_REPOST_MENU_ID) return result;
-                                    SnsRepostTarget target = snsRepostTargets.remove(SNS_REPOST_MENU_ID);
+                                    SnsRepostTarget target = snsRepostItemTargets.remove(selected);
+                                    if (target == null) {
+                                        WeakReference<SnsRepostTarget> pending =
+                                                snsRepostPendingTargets.get(SNS_REPOST_MENU_ID);
+                                        target = pending == null ? null : pending.get();
+                                    }
+                                    snsRepostPendingTargets.remove(SNS_REPOST_MENU_ID);
                                     if (target == null || !target.consumed.compareAndSet(false, true)) {
                                         info("[SnsRepost][WCX] click target missing or already consumed");
                                         return result;
