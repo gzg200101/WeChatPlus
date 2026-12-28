@@ -18,6 +18,7 @@ on:
       - "fix/wcx-menu-click-dedup"
       - "debug/sns-video-resolver-438"
       - "debug/sns-video-resolver-439"
+      - "fix/sns-video-native-model-440"
   workflow_dispatch:
 
 jobs:
