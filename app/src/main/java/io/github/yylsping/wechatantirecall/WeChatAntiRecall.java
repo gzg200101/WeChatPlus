@@ -763,6 +763,10 @@ public final class WeChatAntiRecall extends XposedModule {
             Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final Map<Integer, WeakReference<SnsRepostTarget>> snsRepostPendingTargets =
             Collections.synchronizedMap(new LinkedHashMap<>());
+    // WCX SnsContextMenuDispatcher deduplicates repeated native callbacks by MenuItem identity.
+    private WeakReference<MenuItem> snsRepostLastHandledItem = new WeakReference<>(null);
+    private long snsRepostLastHandledAt;
+    private static final long SNS_REPOST_CLICK_DEDUP_MS = 1500L;
     private static final class SnsRepostTarget {
         final View anchor;
         final Object timeline;
@@ -946,18 +950,29 @@ public final class WeChatAntiRecall extends XposedModule {
                                     if (!(rawItem instanceof android.view.MenuItem)) return result;
                                     android.view.MenuItem selected = (android.view.MenuItem) rawItem;
                                     if (selected.getItemId() != SNS_REPOST_MENU_ID) return result;
-                                    SnsRepostTarget target = snsRepostItemTargets.remove(selected);
-                                    if (target == null) {
-                                        WeakReference<SnsRepostTarget> pending =
-                                                snsRepostPendingTargets.get(SNS_REPOST_MENU_ID);
-                                        target = pending == null ? null : pending.get();
+                                    final SnsRepostTarget selectedTarget;
+                                    synchronized (snsRepostItemTargets) {
+                                        long clickNow = android.os.SystemClock.elapsedRealtime();
+                                        if (snsRepostLastHandledItem.get() == selected
+                                                && clickNow - snsRepostLastHandledAt < SNS_REPOST_CLICK_DEDUP_MS) {
+                                            info("[SnsRepost][WCX] duplicate native click ignored");
+                                            return result;
+                                        }
+                                        SnsRepostTarget target = snsRepostItemTargets.remove(selected);
+                                        if (target == null) {
+                                            WeakReference<SnsRepostTarget> pending =
+                                                    snsRepostPendingTargets.get(SNS_REPOST_MENU_ID);
+                                            target = pending == null ? null : pending.get();
+                                        }
+                                        if (target == null || !target.consumed.compareAndSet(false, true)) {
+                                            info("[SnsRepost][WCX] click target missing or already consumed");
+                                            return result;
+                                        }
+                                        snsRepostPendingTargets.remove(SNS_REPOST_MENU_ID);
+                                        snsRepostLastHandledItem = new WeakReference<>(selected);
+                                        snsRepostLastHandledAt = clickNow;
+                                        selectedTarget = target;
                                     }
-                                    snsRepostPendingTargets.remove(SNS_REPOST_MENU_ID);
-                                    if (target == null || !target.consumed.compareAndSet(false, true)) {
-                                        info("[SnsRepost][WCX] click target missing or already consumed");
-                                        return result;
-                                    }
-                                    final SnsRepostTarget selectedTarget = target;
                                     info("[SnsRepost][WCX] native menu click received");
                                     Activity activity = findActivity(selectedTarget.anchor.getContext());
                                     if (activity == null || activity.isFinishing()
