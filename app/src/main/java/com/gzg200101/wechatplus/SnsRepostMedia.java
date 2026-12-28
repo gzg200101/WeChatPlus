@@ -84,9 +84,16 @@ public final class SnsRepostMedia {
                 new String[]{"MicroMsg.SnsVideoLogic", "getSnsVideoPath", VIDEO_LOGIC},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1
                         && m.getReturnType() == String.class && !m.getParameterTypes()[0].isPrimitive());
-        videoFullPath = locate(bridge, new String[]{"getSnsVideoFullPath"},
+        // WCX SnsForwardNativeMediaLocator.isVideoStatusPath:
+        // getSnsVideoFullPath(String snsId, <native media object>).
+        // The second parameter is the obfuscated media model, NOT String.
+        videoFullPath = locate(bridge, new String[]{"getSnsVideoFullPath", "getSnsVideoFullPath have flag %s, %s >>"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 2
-                        && m.getParameterTypes()[0] == String.class && m.getReturnType() == String.class);
+                        && m.getParameterTypes()[0] == String.class
+                        && !m.getParameterTypes()[1].isPrimitive()
+                        && m.getParameterTypes()[1] != String.class
+                        && m.getReturnType() == String.class
+                        && m.getDeclaringClass().getName().startsWith(SNS_MODEL));
         videoThumbPath = locate(bridge, new String[]{"getSnsVideoThumbImagePath"},
                 m -> Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1
                         && m.getReturnType() == String.class);
