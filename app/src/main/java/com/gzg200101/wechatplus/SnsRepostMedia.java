@@ -244,86 +244,105 @@ public final class SnsRepostMedia {
 
     private String resolveVideo(String snsId, String id, Object media) throws Exception {
         String tableId = snsId == null || snsId.isEmpty() ? id : snsId;
-
-        // WCX order: isDownloadFinish first, then getSnsVideoFullPath.
-        // Validate the actual media instead of treating path existence as completion.
+        trace("video resolver methods finished=" + (videoFinishedPath != null)
+                + " full=" + (videoFullPath != null) + " legacy=" + (videoPath != null)
+                + " service=" + (videoService != null) + " download=" + (videoDownload != null)
+                + " mediaArgCompatible=" + (videoDownload != null && videoDownload.getParameterTypes()[0].isInstance(media)));
         String path = resolveNativeVideoPath(tableId, id, media);
-        if (path != null) {
-            android.util.Log.i("WeChatPlus-SnsRepost",
-                    "native video cache hit bytes=" + new File(path).length());
-            return path;
-        }
+        trace("video initial native path=" + (path != null));
+        if (path != null) return path;
 
         boolean requested = triggerVideoDownload(tableId, id, media);
-        android.util.Log.i("WeChatPlus-SnsRepost",
-                "native video request=" + requested
-                        + " service=" + (videoService != null)
-                        + " download=" + (videoDownload != null)
-                        + " finishedPath=" + (videoFinishedPath != null)
-                        + " fullPath=" + (videoFullPath != null));
+        trace("video native request result=" + requested);
         if (requested) {
             long until = SystemClock.elapsedRealtime() + 90000L;
             while (SystemClock.elapsedRealtime() < until) {
                 SystemClock.sleep(500L);
                 path = resolveNativeVideoPath(tableId, id, media);
                 if (path != null) {
-                    android.util.Log.i("WeChatPlus-SnsRepost",
-                            "native video download completed bytes=" + new File(path).length());
+                    trace("video native download completed bytes=" + new File(path).length());
                     return path;
                 }
             }
-            android.util.Log.w("WeChatPlus-SnsRepost", "native video wait timed out");
+            trace("video native wait timed out");
         }
 
+        trace("video remote url fields thumbO=" + nonEmpty(stringField(media, "o"))
+                + " thumbQ=" + nonEmpty(stringField(media, "q"))
+                + " urlI=" + nonEmpty(stringField(media, "i"))
+                + " urlN=" + nonEmpty(stringField(media, "n")));
         String url = mediaUrl(media);
-        android.util.Log.i("WeChatPlus-SnsRepost", "remote video url available=" + (url != null));
+        trace("video remote url selected=" + (url != null));
         String downloaded = downloadRemoteVideo(url, id);
-        if (downloaded != null && usableVideo(downloaded)) {
-            android.util.Log.i("WeChatPlus-SnsRepost", "remote video download completed bytes="
-                    + new File(downloaded).length());
-            return downloaded;
-        }
+        trace("video remote download result=" + (downloaded != null)
+                + (downloaded == null ? "" : " bytes=" + new File(downloaded).length()));
+        if (downloaded != null && usableVideo(downloaded)) return downloaded;
         if (downloaded != null) new File(downloaded).delete();
-        android.util.Log.w("WeChatPlus-SnsRepost", "video resolution exhausted; no usable source");
+        trace("video resolution exhausted");
         return null;
     }
+
+    private boolean nonEmpty(String value) { return value != null && !value.isEmpty(); }
 
     private String resolveNativeVideoPath(String snsId, String id, Object media) {
         Method[] methods = new Method[]{videoFinishedPath, videoFullPath};
         for (Method method : methods) {
-            if (method == null || method.getParameterTypes().length != 2
-                    || !method.getParameterTypes()[1].isInstance(media)) continue;
+            if (method == null) continue;
+            boolean compatible = method.getParameterTypes().length == 2
+                    && method.getParameterTypes()[1].isInstance(media);
+            trace("video path method=" + method.getName() + " compatible=" + compatible);
+            if (!compatible) continue;
             String source = invokeString(method, null, snsId, media);
+            trace("video path method=" + method.getName() + " returned=" + nonEmpty(source)
+                    + (nonEmpty(source) ? " length=" + source.length() : ""));
             if (source == null || source.isEmpty()) continue;
             String local = materialize(source, "sns_video_" + safe(id) + ".mp4");
-            if (local != null && usableVideo(local)) {
-                android.util.Log.i("WeChatPlus-SnsRepost",
-                        "native video path accepted method=" + method.getName()
-                                + " sourceExists=" + exists(source));
-                return local;
-            }
+            boolean valid = local != null && usableVideo(local);
+            trace("video path materialized method=" + method.getName()
+                    + " local=" + (local != null) + " valid=" + valid
+                    + (local == null ? "" : " bytes=" + new File(local).length()));
+            if (valid) return local;
             if (local != null) new File(local).delete();
         }
-
-        // Older WeChat builds may expose only SnsVideoLogic.getSnsVideoPath(media).
-        String fallback = invokeString(videoPath, null, media);
-        if (fallback != null && !fallback.isEmpty()) {
-            String local = materialize(fallback, "sns_video_" + safe(id) + ".mp4");
-            if (local != null && usableVideo(local)) return local;
-            if (local != null) new File(local).delete();
+        if (videoPath != null) {
+            String fallback = invokeString(videoPath, null, media);
+            trace("video legacy path returned=" + nonEmpty(fallback)
+                    + (nonEmpty(fallback) ? " length=" + fallback.length() : ""));
+            if (nonEmpty(fallback)) {
+                String local = materialize(fallback, "sns_video_" + safe(id) + ".mp4");
+                boolean valid = local != null && usableVideo(local);
+                trace("video legacy path materialized=" + (local != null) + " valid=" + valid);
+                if (valid) return local;
+                if (local != null) new File(local).delete();
+            }
         }
         return null;
     }
 
     private boolean triggerVideoDownload(String snsId, String id, Object media) {
-        if (videoService == null || videoDownload == null
-                || !videoDownload.getParameterTypes()[0].isInstance(media)) return false;
+        if (videoService == null || videoDownload == null) {
+            trace("video download skipped: service or method missing");
+            return false;
+        }
+        if (!videoDownload.getParameterTypes()[0].isInstance(media)) {
+            trace("video download skipped: media parameter mismatch expected="
+                    + videoDownload.getParameterTypes()[0].getName()
+                    + " actual=" + media.getClass().getName());
+            return false;
+        }
         Object result = callMain(() -> {
             Object service = videoService.invoke(null);
-            if (service == null || !videoDownload.getDeclaringClass().isInstance(service)) return false;
+            trace("video service instance=" + (service != null)
+                    + (service == null ? "" : " class=" + service.getClass().getName()));
+            if (service == null || !videoDownload.getDeclaringClass().isInstance(service)) {
+                trace("video download skipped: service class mismatch");
+                return false;
+            }
             Object accepted = videoDownload.invoke(service, media, 1, snsId, false, true, 31, id);
+            trace("video native method returned=" + accepted);
             return accepted instanceof Boolean && (Boolean) accepted;
         });
+        trace("video main-thread request result=" + result);
         return Boolean.TRUE.equals(result);
     }
 
