@@ -180,7 +180,9 @@ public final class SnsRepostMedia {
                     if (source == null) throw new IllegalStateException("朋友圈视频尚未缓存或下载失败");
                     String localVideo = materialize(source, "sns_video_" + safe(id) + ".mp4");
                     if (localVideo == null || !usableVideo(localVideo)) throw new IllegalStateException("视频文件无效");
-                    Object thumbMedia = compatibleArgument(videoThumbPath, 0, nativeMedia);
+                    Object thumbMedia = videoThumbPath != null
+                            && videoThumbPath.getParameterTypes()[0].isInstance(nativeMedia)
+                            ? nativeMedia : null;
                     trace("video thumb media argument=" + (thumbMedia == null ? "missing" : thumbMedia.getClass().getName()));
                     String thumbSource = thumbMedia == null ? null : invokeString(videoThumbPath, null, thumbMedia);
                     String localThumb = thumbSource == null ? null : materialize(thumbSource, "sns_video_" + safe(id) + ".jpg");
@@ -345,7 +347,7 @@ public final class SnsRepostMedia {
             if (local != null) new File(local).delete();
         }
         if (videoPath != null) {
-            Object legacyMedia = compatibleArgument(videoPath, 0, media);
+            Object legacyMedia = videoPath.getParameterTypes()[0].isInstance(media) ? media : null;
             String fallback = legacyMedia == null ? null : invokeString(videoPath, null, legacyMedia);
             trace("video legacy argument=" + (legacyMedia == null ? "missing" : legacyMedia.getClass().getName()));
             trace("video legacy path returned=" + nonEmpty(fallback)
