@@ -957,8 +957,9 @@ public final class WeChatAntiRecall extends XposedModule {
                                         info("[SnsRepost][WCX] click target missing or already consumed");
                                         return result;
                                     }
+                                    final SnsRepostTarget selectedTarget = target;
                                     info("[SnsRepost][WCX] native menu click received");
-                                    Activity activity = findActivity(target.anchor.getContext());
+                                    Activity activity = findActivity(selectedTarget.anchor.getContext());
                                     if (activity == null || activity.isFinishing()
                                             || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
                                         info("[SnsRepost][WCX] click activity unavailable");
@@ -966,12 +967,12 @@ public final class WeChatAntiRecall extends XposedModule {
                                     }
                                     activity.runOnUiThread(() -> {
                                         try {
-                                            if (!target.mediaPost) {
+                                            if (!selectedTarget.mediaPost) {
                                                 Intent intent = new Intent();
                                                 intent.setClassName(TARGET_PACKAGE,
                                                         "com.tencent.mm.plugin.sns.ui.SnsUploadUI");
                                                 intent.putExtra("Ksnsupload_type", 9);
-                                                intent.putExtra("Kdescription", target.text);
+                                                intent.putExtra("Kdescription", selectedTarget.text);
                                                 activity.startActivity(intent);
                                                 return;
                                             }
@@ -981,8 +982,8 @@ public final class WeChatAntiRecall extends XposedModule {
                                                         Toast.LENGTH_SHORT).show();
                                                 return;
                                             }
-                                            mediaResolver.forward(activity, target.timeline,
-                                                    target.text, target.snsType);
+                                            mediaResolver.forward(activity, selectedTarget.timeline,
+                                                    selectedTarget.text, selectedTarget.snsType);
                                         } catch (Throwable error) {
                                             info("[SnsRepost][WCX] open editor failed: "
                                                     + error.getClass().getSimpleName());
