@@ -16,7 +16,7 @@ on:
       - "fix/wcx-image-service-381"
       - "fix/sns-repost-menu-target-binding"
       - "fix/wcx-menu-click-dedup"
-      - "fix/wcx-video-finished-path-437"
+      - "debug/sns-video-resolver-438"
   workflow_dispatch:
 
 jobs:
