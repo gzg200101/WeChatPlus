@@ -15,6 +15,7 @@ on:
       - "feature/wcx-chat-media-menu"
       - "fix/wcx-image-service-381"
       - "fix/sns-repost-menu-target-binding"
+      - "fix/wcx-menu-click-dedup"
   workflow_dispatch:
 
 jobs:
